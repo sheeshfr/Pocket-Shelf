@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${POCKETSHELF_REPO:-sheeshfr/Pocket-Shelf}"
+REPO="${POCKETSHELF_REPO:-sheeshfr/Pocket-Stacks}"
 INSTALL_DIR="${POCKETSHELF_INSTALL_DIR:-$HOME/.local/share/PocketShelf}"
 LATEST_BASE="https://github.com/$REPO/releases/latest/download"
 
@@ -11,7 +11,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "=== Pocket Shelf Linux Installer ==="
+echo "=== Pocket Stacks Linux Installer ==="
 echo "Install target : $INSTALL_DIR"
 echo "Library kept   : $INSTALL_DIR/library (untouched on upgrades)"
 
@@ -71,5 +71,5 @@ if [ -f "$INSTALL_DIR/install.sh" ]; then
 fi
 
 echo ""
-echo "Done! Launch Pocket Shelf from your Applications menu, Desktop shortcut, or run:"
+echo "Done! Launch Pocket Stacks from your Applications menu, Desktop shortcut, or run:"
 echo "  \"$INSTALL_DIR/launch_pocketshelf.sh\""

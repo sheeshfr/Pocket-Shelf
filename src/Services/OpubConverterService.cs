@@ -742,26 +742,24 @@ public static class OpubConverterService
                 ("external-cover-tiny", extTiny.ToString()),
             };
 
-            var allSlots = new List<(uint Ch, uint Para)>();
+            var weightedParas = new List<(uint Ch, uint Para, long Weight)>();
             for (int ci = 0; ci < chapters.Count; ci++)
             {
-                for (int pi = 0; pi < chapters[ci].Paragraphs.Count; pi++)
-                    allSlots.Add(((uint)ci, (uint)pi));
-            }
-            List<(uint Ch, uint Para)> progSlots;
-            if (allSlots.Count <= 999)
-            {
-                progSlots = allSlots;
-            }
-            else
-            {
-                progSlots = new List<(uint, uint)>(999);
-                for (int i = 0; i < 999; i++)
+                ParsedChapter ch = chapters[ci];
+                for (int pi = 0; pi < ch.Paragraphs.Count; pi++)
                 {
-                    int idx = (int)Math.Round(i * (allSlots.Count - 1.0) / 998.0);
-                    progSlots.Add(allSlots[Math.Clamp(idx, 0, allSlots.Count - 1)]);
+                    ParsedParagraph p = ch.Paragraphs[pi];
+                    long weight = 0;
+                    for (int ei = 0; ei < p.ElemCount && p.FirstElemIdx + ei < ch.Elements.Count; ei++)
+                    {
+                        ParsedElement elem = ch.Elements[p.FirstElemIdx + ei];
+                        if (elem.UnionType == 1) weight += elem.Text.Length;
+                        else if (elem.UnionType == 2) weight += 450;
+                    }
+                    weightedParas.Add(((uint)ci, (uint)pi, Math.Max(16L, weight)));
                 }
             }
+            List<(uint Ch, uint Para)> progSlots = BuildWeightedProgressSlots(weightedParas);
 
             progress?.Invoke(88, "Serializing BFPE binary…");
             WriteOpubBinary(opubPath, chapters, tocItems, StyleList, Resources, metaKv, progSlots);
@@ -804,6 +802,174 @@ public static class OpubConverterService
         }
         shouldDispose = true;
         return GenerateFallbackCover(title, author);
+    }
+
+    public static List<(uint Ch, uint Para)> BuildWeightedProgressSlots(
+        IReadOnlyList<(uint Ch, uint Para, long Weight)> weightedParas)
+    {
+        var slots = new List<(uint Ch, uint Para)>();
+        int count = weightedParas.Count;
+        if (count == 0) return slots;
+        if (count == 1)
+        {
+            slots.Add((weightedParas[0].Ch, weightedParas[0].Para));
+            return slots;
+        }
+
+        var cumEnd = new double[count];
+        double total = 0.0;
+        for (int i = 0; i < count; i++)
+        {
+            total += Math.Max(16.0, weightedParas[i].Weight);
+            cumEnd[i] = total;
+        }
+
+        int targetSlots = Math.Min(999, count);
+        for (int i = 0; i < targetSlots; i++)
+        {
+            double target = targetSlots == 1 ? 0.0 : i * total / (targetSlots - 1.0);
+            int lo = 0, hi = count - 1;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (cumEnd[mid] < target) lo = mid + 1;
+                else hi = mid;
+            }
+            var candidate = (weightedParas[lo].Ch, weightedParas[lo].Para);
+            if (slots.Count == 0 || slots[^1] != candidate)
+                slots.Add(candidate);
+        }
+
+        var last = (weightedParas[^1].Ch, weightedParas[^1].Para);
+        if (slots[^1] != last)
+        {
+            if (slots.Count >= 999) slots[^1] = last;
+            else slots.Add(last);
+        }
+        return slots;
+    }
+
+    public static (int OldSlots, int NewSlots) RebuildOpubProgressSlots(string opubPath)
+    {
+        if (!File.Exists(opubPath))
+            throw new FileNotFoundException("OPUB file not found.", opubPath);
+
+        byte[] data = File.ReadAllBytes(opubPath);
+        if (!TryParseRootHeader(
+            data,
+            out _, out _,
+            out _, out _,
+            out int chapOff, out int chapLen,
+            out _, out _,
+            out _, out _,
+            out int progOff, out int progLen,
+            out _, out string rootErr))
+        {
+            throw new InvalidDataException(rootErr);
+        }
+
+        if (!TryReadVtable(data, out int rootOff, out int[] rf) || rf.Length < 12 || rf[11] == 0)
+            throw new InvalidDataException("Invalid root FlatBuffer header.");
+
+        int chapCount = chapLen / 8;
+        int oldSlots = progLen / 8;
+        var weighted = new List<(uint Ch, uint Para, long Weight)>();
+
+        for (int ci = 0; ci < chapCount; ci++)
+        {
+            int off = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(chapOff + ci * 8, 4));
+            int len = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(chapOff + ci * 8 + 4, 4));
+            ReadOnlySpan<byte> chBuf = data.AsSpan(off, len);
+            if (!TryReadVtable(chBuf, out int cr, out int[] cf) || cf.Length < 10)
+                throw new InvalidDataException($"Chapter[{ci}] invalid vtable.");
+
+            int bodyOff = BinaryPrimitives.ReadInt32LittleEndian(chBuf.Slice(cr + cf[3], 4));
+            int bodyLen = BinaryPrimitives.ReadInt32LittleEndian(chBuf.Slice(cr + cf[3] + 4, 4));
+            int f4Rel = BinaryPrimitives.ReadInt32LittleEndian(chBuf.Slice(cr + cf[4], 4));
+            int f7Rel = BinaryPrimitives.ReadInt32LittleEndian(chBuf.Slice(cr + cf[7], 4));
+            int paraCount = BinaryPrimitives.ReadInt32LittleEndian(chBuf.Slice(cr + cf[8], 4));
+            int elemCount = BinaryPrimitives.ReadInt32LittleEndian(chBuf.Slice(cr + cf[9], 4));
+
+            ReadOnlySpan<byte> body = data.AsSpan(bodyOff, bodyLen);
+            var elemWeights = new long[elemCount];
+            for (int e = 0; e < elemCount; e++)
+            {
+                int eOff = BinaryPrimitives.ReadInt32LittleEndian(body.Slice(f7Rel + e * 8, 4));
+                int eLen = BinaryPrimitives.ReadInt32LittleEndian(body.Slice(f7Rel + e * 8 + 4, 4));
+                ReadOnlySpan<byte> el = body.Slice(eOff, eLen);
+                if (!TryReadVtable(el, out int er, out int[] ef) || ef.Length < 2 || ef[0] == 0 || ef[1] == 0)
+                    continue;
+                byte ut = el[er + ef[0]];
+                int innerOff = er + ef[1] + BinaryPrimitives.ReadInt32LittleEndian(el.Slice(er + ef[1], 4));
+                if (!TryReadVtable(el, innerOff, out int[] inf)) continue;
+
+                if (ut == 1 && inf.Length > 0 && inf[0] != 0)
+                    elemWeights[e] = ReadFbString(el, innerOff + inf[0]).Length;
+                else if (ut == 2)
+                    elemWeights[e] = 450;
+            }
+
+            for (int p = 0; p < paraCount; p++)
+            {
+                int pOff = f4Rel + p * 20;
+                uint firstEl = BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(pOff + 12, 4));
+                uint elCnt = BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(pOff + 16, 4));
+                long weight = 0;
+                for (uint j = 0; j < elCnt && firstEl + j < (uint)elemCount; j++)
+                    weight += elemWeights[firstEl + j];
+                weighted.Add(((uint)ci, (uint)p, Math.Max(16L, weight)));
+            }
+        }
+
+        List<(uint Ch, uint Para)> newSlots = BuildWeightedProgressSlots(weighted);
+        byte[] newProgBytes = new byte[newSlots.Count * 8];
+        for (int i = 0; i < newSlots.Count; i++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(newProgBytes.AsSpan(i * 8, 4), newSlots[i].Ch);
+            BinaryPrimitives.WriteUInt32LittleEndian(newProgBytes.AsSpan(i * 8 + 4, 4), newSlots[i].Para);
+        }
+
+        string tmp = opubPath + ".prog.tmp";
+        try
+        {
+            if (newProgBytes.Length <= progLen)
+            {
+                byte[] patched = (byte[])data.Clone();
+                newProgBytes.CopyTo(patched, progOff);
+                if (newProgBytes.Length < progLen)
+                    Array.Clear(patched, progOff + newProgBytes.Length, progLen - newProgBytes.Length);
+                BinaryPrimitives.WriteInt32LittleEndian(patched.AsSpan(rootOff + rf[11] + 4, 4), newProgBytes.Length);
+                File.WriteAllBytes(tmp, patched);
+            }
+            else
+            {
+                using var ms = new MemoryStream(data.Length + newProgBytes.Length + 16);
+                ms.Write(data, 0, data.Length);
+                Align8(ms);
+                int newProgOff = (int)ms.Position;
+                ms.Write(newProgBytes, 0, newProgBytes.Length);
+                int newTotalSize = (int)ms.Length;
+
+                byte[] patched = ms.ToArray();
+                BinaryPrimitives.WriteInt32LittleEndian(patched.AsSpan(rootOff + rf[11], 4), newProgOff);
+                BinaryPrimitives.WriteInt32LittleEndian(patched.AsSpan(rootOff + rf[11] + 4, 4), newProgBytes.Length);
+                if (rf[2] != 0)
+                    BinaryPrimitives.WriteInt32LittleEndian(patched.AsSpan(rootOff + rf[2], 4), newTotalSize);
+                File.WriteAllBytes(tmp, patched);
+            }
+
+            OpubValidationReport report = ValidateOpub(tmp);
+            if (!report.Valid)
+                throw new InvalidDataException($"Re-indexed OPUB failed validation: {report.Summary}");
+
+            File.Move(tmp, opubPath, overwrite: true);
+            return (oldSlots, newSlots.Count);
+        }
+        catch
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+            throw;
+        }
     }
 
     public static OpubConvertResult ConvertEpubToOpub(

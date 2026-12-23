@@ -42,7 +42,7 @@ public sealed class AppInstallUpdateResult
 
 public sealed class AppUpdaterService : IDisposable
 {
-    public const string DefaultGitHubRepo = "sheeshfr/Pocket-Shelf";
+    public const string DefaultGitHubRepo = "sheeshfr/Pocket-Stacks";
     public const string ManifestAssetName = "pocketshelf-manifest.json";
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -318,7 +318,7 @@ public sealed class AppUpdaterService : IDisposable
         try
         {
             string verDisplay = AppVersionInfo.FormatDisplay(candidate.Manifest.Version);
-            onProgress?.Invoke($"Downloading Pocket Shelf {verDisplay}…", 2.0);
+            onProgress?.Invoke($"Downloading Pocket Stacks {verDisplay}…", 2.0);
 
             using (HttpResponseMessage resp = await _dlHttp.GetAsync(candidate.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
             {
@@ -395,7 +395,7 @@ public sealed class AppUpdaterService : IDisposable
                     ? launchSh
                     : (File.Exists(parentLaunchSh) ? parentLaunchSh : launchExe);
 
-                onProgress?.Invoke("Restarting Pocket Shelf…", 100.0);
+                onProgress?.Invoke("Restarting Pocket Stacks…", 100.0);
                 SpawnLinuxRelaunch(launchCmd, appDir);
                 return new AppInstallUpdateResult { ShouldExitForSwap = true, LinuxLaunchPath = launchCmd };
             }

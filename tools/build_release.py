@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build self-contained Windows & Linux release packages for Pocket Shelf and optionally upload to GitHub Releases."""
+"""Build self-contained Windows & Linux release packages for Pocket Stacks and optionally upload to GitHub Releases."""
 
 import argparse
 import datetime
@@ -195,7 +195,7 @@ def build_all(version, tag, notes):
     with open(os.path.join(win_stage, "build_info.json"), "w", encoding="utf-8", newline="\n") as f:
         f.write(build_info_json)
     win_readme = (
-        f"Pocket Shelf v{version} (Windows x64)\n"
+        f"Pocket Stacks v{version} (Windows x64)\n"
         "=================================\n\n"
         "1. Extract this folder anywhere (e.g. C:\\Apps\\PocketShelf\\).\n"
         "2. Run PocketShelf.exe — self-contained, no .NET install required.\n"
@@ -267,7 +267,7 @@ def upload_release(repo, version, tag, notes):
     }
 
     release_body = (
-        f"### Pocket Shelf v{version}\n\n"
+        f"### Pocket Stacks v{version}\n\n"
         f"{notes}\n\n"
         "#### Linux Quick Install (One-Line)\n"
         "```bash\n"
@@ -293,7 +293,7 @@ def upload_release(repo, version, tag, notes):
             raise
         payload = json.dumps({
             "tag_name": tag,
-            "name": f"Pocket Shelf v{version}",
+            "name": f"Pocket Stacks v{version}",
             "body": release_body,
             "draft": False,
             "prerelease": False,
@@ -348,7 +348,7 @@ def upload_release(repo, version, tag, notes):
             raise RuntimeError(f"Failed uploading {name}: HTTP {resp.status} {body}")
         print(f"[{tag}] Uploaded: {name} ({size:,} bytes)")
 
-    patch_payload = json.dumps({"name": f"Pocket Shelf v{version}", "body": release_body}).encode("utf-8")
+    patch_payload = json.dumps({"name": f"Pocket Stacks v{version}", "body": release_body}).encode("utf-8")
     preq = urllib.request.Request(
         f"https://api.github.com/repos/{repo}/releases/{rel_id}",
         data=patch_payload,
@@ -364,7 +364,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default="")
     ap.add_argument("--tag", default="")
-    ap.add_argument("--repo", default="sheeshfr/Pocket-Shelf")
+    ap.add_argument("--repo", default="sheeshfr/Pocket-Stacks")
     ap.add_argument("--notes", default="Initial public release for Windows and Linux.")
     ap.add_argument("--upload", action="store_true")
     ap.add_argument("--upload-only", action="store_true")

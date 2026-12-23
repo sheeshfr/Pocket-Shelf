@@ -4,8 +4,8 @@
     <TargetFramework>net8.0</TargetFramework>
     <RollForward>LatestMajor</RollForward>
     <AssemblyName>PocketShelf</AssemblyName>
-    <Product>Pocket Shelf</Product>
-    <Title>Pocket Shelf</Title>
+    <Product>Pocket Stacks</Product>
+    <Title>Pocket Stacks</Title>
     <PocketShelfVersion Condition="'$(PocketShelfVersion)' == ''">1.0.0</PocketShelfVersion>
     <PocketShelfBuildId Condition="'$(PocketShelfBuildId)' == ''">dev</PocketShelfBuildId>
     <Version>$(PocketShelfVersion)</Version>

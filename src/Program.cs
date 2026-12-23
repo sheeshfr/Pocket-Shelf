@@ -13,6 +13,7 @@ internal static class Program
         bool selfTest = false;
         string? convertInput = null;
         string? convertOutput = null;
+        string? reindexPath = null;
         bool justify = false;
         bool stripToc = false;
         var filteredArgs = new List<string>();
@@ -28,6 +29,9 @@ internal static class Program
                     convertInput = args[++i];
                     if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
                         convertOutput = args[++i];
+                    break;
+                case "--reindex-progress" when i + 1 < args.Length:
+                    reindexPath = args[++i];
                     break;
                 case "--justify":
                     justify = true;
@@ -53,6 +57,10 @@ internal static class Program
                 case "--render-png" when i + 1 < args.Length:
                     App.RenderPngPathArg = args[++i];
                     break;
+                case "--width" when i + 1 < args.Length && int.TryParse(args[i + 1], out int rw):
+                    App.RenderWidthArg = rw;
+                    i++;
+                    break;
                 default:
                     filteredArgs.Add(args[i]);
                     break;
@@ -64,6 +72,11 @@ internal static class Program
             return RunCliConvert(convertInput, convertOutput, justify, stripToc);
         }
 
+        if (reindexPath is not null)
+        {
+            return RunCliReindexProgress(reindexPath);
+        }
+
         if (selfTest)
         {
             return RunSelfTests();
@@ -71,6 +84,29 @@ internal static class Program
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(filteredArgs.ToArray());
         return 0;
+    }
+
+    private static int RunCliReindexProgress(string opubPath)
+    {
+        try
+        {
+            string full = Path.GetFullPath(opubPath);
+            var (oldSlots, newSlots) = OpubConverterService.RebuildOpubProgressSlots(full);
+            OpubValidationReport report = OpubConverterService.ValidateOpub(full);
+            if (!report.Valid)
+            {
+                Console.Error.WriteLine($"VALIDATION FAILED: {report.Summary}");
+                return 1;
+            }
+            Console.WriteLine($"OK: {full}");
+            Console.WriteLine($"  ProgressSlots: {oldSlots} -> {newSlots} ({report.Summary})");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"REINDEX FAILED: {ex}");
+            return 1;
+        }
     }
 
     private static int RunCliConvert(string inputEpub, string? outputOpub, bool justify, bool stripToc)
@@ -197,7 +233,31 @@ internal static class Program
                 string wpOut = dev.SaveWallpaperOpg(tmp, "test_wp", styled, setAsSleep: true);
                 if (!File.Exists(Path.Combine(tmp, "images", wpOut))) throw new Exception("Missing saved .opg");
                 if (!File.Exists(Path.Combine(tmp, ".onyx", "settings.json.bak"))) throw new Exception("Missing .bak backup");
-                if (dev.GetSettings(tmp).SleepScreenCoverMode != 1) throw new Exception("Sleep mode not updated");
+                var afterBoth = dev.GetSettings(tmp);
+                if (afterBoth.SleepScreenCoverMode != 1) throw new Exception("Sleep mode not updated");
+                if (afterBoth.SleepWallpaperPath != $"/images/{wpOut}") throw new Exception("Menu sleep path not updated");
+                if (afterBoth.ReaderSleepWallpaperPath != $"/images/{wpOut}") throw new Exception("Reader sleep path not updated");
+
+                string wpMenu = dev.SaveWallpaperOpg(tmp, "menu_wp", styled, setAsSleep: false);
+                string wpBook = dev.SaveWallpaperOpg(tmp, "book_wp", styled, setAsSleep: false);
+                string wpPwr = dev.SaveWallpaperOpg(tmp, "pwr_wp", styled, setAsSleep: false);
+                dev.SetSleepWallpaper(tmp, wpMenu, SleepWallpaperTarget.Menu);
+                dev.SetSleepWallpaper(tmp, wpBook, SleepWallpaperTarget.Book);
+                dev.SetSleepWallpaper(tmp, wpPwr, SleepWallpaperTarget.PowerOff);
+                var splitCfg = dev.GetSettings(tmp);
+                if (splitCfg.SleepWallpaperPath != $"/images/{wpMenu}" ||
+                    splitCfg.ReaderSleepWallpaperPath != $"/images/{wpBook}" ||
+                    splitCfg.PowerOffWallpaperPath != $"/images/{wpPwr}" ||
+                    splitCfg.SleepScreenCoverMode != 1)
+                    throw new Exception("Split sleep wallpaper settings mismatch");
+                var listedWps = dev.ListWallpapers(tmp);
+                if (!listedWps.First(w => w.Filename == wpMenu).IsActiveSleep) throw new Exception("Expected menu_wp IsActiveSleep");
+                if (!listedWps.First(w => w.Filename == wpBook).IsActiveReaderSleep) throw new Exception("Expected book_wp IsActiveReaderSleep");
+                if (!listedWps.First(w => w.Filename == wpPwr).IsActivePowerOff) throw new Exception("Expected pwr_wp IsActivePowerOff");
+                dev.SetSleepWallpaper(tmp, wpOut, SleepWallpaperTarget.Both);
+                var reboth = dev.GetSettings(tmp);
+                if (reboth.SleepWallpaperPath != $"/images/{wpOut}" || reboth.ReaderSleepWallpaperPath != $"/images/{wpOut}")
+                    throw new Exception("Both sleep wallpaper assignment mismatch");
 
                 if (BundledFontsService.All.Count != 7 ||
                     !BundledFontsService.All.Any(f => f.Filename.Contains("OpenDyslexic", StringComparison.OrdinalIgnoreCase)))
@@ -260,7 +320,7 @@ internal static class Program
                         new TransferOperation(SyncItemKind.Font, BundledFontsService.All[0].Filename, TransferAction.Push, IsBundledFont: true),
                         new TransferOperation(SyncItemKind.Book, "devonly.txt", TransferAction.Pull),
                     }, dev);
-                    if (batch.Errors.Count > 0 || batch.Pushed != 3 || batch.Pulled != 1 || batch.ProgressBackedUp != 1)
+                    if (batch.Errors.Count > 0 || batch.Pushed != 3 || batch.Pulled != 1 || batch.ProgressBackedUp != 1 || batch.FontsSynced != 1)
                         throw new Exception($"Unexpected initial transfer result: {batch}");
 
                     dev.SetActiveSleepWallpaper(tmpDev, "libwall.opg");
@@ -305,7 +365,80 @@ internal static class Program
                     if (!File.Exists(Path.Combine(tmpLib, "captures", capOut)) || !capOut.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
                         throw new Exception("Capture archive failed");
 
-                    Console.WriteLine("  PASS mock Library <-> Device sync, progress backup/restore & capture archive");
+                    // Live progress sync test (device state -> library/progress/ -> LoadLocalLibrary)
+                    string tmpProgSyncLib = Path.Combine(tmpLib, "sync_prog_check");
+                    libSvc.EnsureLibraryStructure(tmpProgSyncLib);
+                    File.WriteAllText(Path.Combine(tmpProgSyncLib, "books", "devonly.txt"), "Chapter 1\nHello picco device.");
+                    int syncedProg = libSvc.SyncAllReadingProgressFromDevice(tmpDev, tmpProgSyncLib, dev);
+                    if (syncedProg < 1)
+                        throw new Exception($"Expected SyncAllReadingProgressFromDevice to copy >= 1 state, got {syncedProg}");
+                    var syncedLocal = libSvc.LoadLocalLibrary(tmpProgSyncLib, dev);
+                    var syncedBook = syncedLocal.Books.FirstOrDefault(b => b.Filename == "devonly.txt");
+                    if (syncedBook is null || Math.Abs(syncedBook.ProgressPercent - 42.5) > 0.1)
+                        throw new Exception($"Expected synced progress 42.5%, got {syncedBook?.ProgressPercent}");
+
+                    // Persistent Books Finished log test (>= 98%, Latest order, survives file deletion)
+                    string finLib = Path.Combine(tmpLib, "finished_check");
+                    string finDev = Path.Combine(tmpDev, "finished_dev");
+                    libSvc.EnsureLibraryStructure(finLib);
+                    Directory.CreateDirectory(Path.Combine(finDev, ".onyx", "u1", "local", "books", "fin1"));
+                    Directory.CreateDirectory(Path.Combine(finDev, ".onyx", "u1", "local", "books", "fin2"));
+                    File.WriteAllText(Path.Combine(finDev, ".onyx", "u1", "local", "books", "fin1", "state.json"),
+                        JsonSerializer.Serialize(new { path = "/books/Older Book.opub", title = "Older Book", author = "Author A", progressPercent = 100.0, finished = true, lastOpenedAt = 1790000000L, pageTurnsTotal = 250 }));
+                    File.WriteAllText(Path.Combine(finDev, ".onyx", "u1", "local", "books", "fin2", "state.json"),
+                        JsonSerializer.Serialize(new { path = "/books/Newer Book.opub", title = "Newer Book", author = "Author B", progressPercent = 98.5, finished = false, lastOpenedAt = 1798000000L, pageTurnsTotal = 180 }));
+                    var finList = libSvc.SyncFinishedBooks(finLib, Array.Empty<PiccoBookEntry>(), finDev, dev);
+                    if (finList.Count != 2 || finList[0].Title != "Newer Book" || finList[1].Title != "Older Book")
+                        throw new Exception($"Unexpected finished books list/order: {string.Join(", ", finList.Select(f => f.Title))}");
+                    Directory.Delete(finDev, recursive: true);
+                    var persistedFin = libSvc.LoadFinishedBooks(finLib);
+                    if (persistedFin.Count != 2 || persistedFin[0].Author != "Author B")
+                        throw new Exception("Finished books log did not persist after device removal");
+
+                    // Local Catalog (Metadata, Collections & Transfer Queue) + Subject Classifier tests
+                    var cat = libSvc.LoadCatalog(finLib);
+                    libSvc.SetBookMeta(finLib, cat, "Dracula.opub", "Fiction", new[] { "Horror", "Gothic", "horror" });
+                    var col = libSvc.CreateCollection(finLib, cat, "Weekend Reads");
+                    if (!libSvc.AddBookToCollection(finLib, cat, col.Id, "Dracula.opub"))
+                        throw new Exception("Expected AddBookToCollection to return true");
+                    if (!libSvc.SetBookQueued(finLib, cat, "Dracula.opub", true))
+                        throw new Exception("Expected SetBookQueued(true) to return true");
+                    libSvc.RenameCollection(finLib, cat, col.Id, "Late Night");
+
+                    var reloadedCat = libSvc.LoadCatalog(finLib);
+                    var dracMeta = libSvc.GetBookMeta(reloadedCat, "Dracula.opub");
+                    if (dracMeta.Category != "Fiction" || (dracMeta.Genres?.Count ?? 0) != 2)
+                        throw new Exception($"Catalog metadata round-trip failed: {dracMeta}");
+                    if (reloadedCat.Collections.Count != 1 || reloadedCat.Collections[0].Name != "Late Night")
+                        throw new Exception("Catalog collection rename/round-trip failed");
+                    if (!libSvc.IsBookQueued(reloadedCat, "Dracula.opub"))
+                        throw new Exception("Catalog transfer queue round-trip failed");
+                    libSvc.ClearQueuedStems(finLib, reloadedCat, new[] { PocketLibraryService.SafeStem("Dracula.opub") });
+                    if (libSvc.IsBookQueued(libSvc.LoadCatalog(finLib), "Dracula.opub"))
+                        throw new Exception("Expected ClearQueuedStems to remove book from queue");
+                    libSvc.RemoveBookFromCollection(finLib, reloadedCat, col.Id, "Dracula.opub");
+                    libSvc.DeleteCollection(finLib, reloadedCat, col.Id);
+                    if (libSvc.LoadCatalog(finLib).Collections.Count != 0)
+                        throw new Exception("Expected DeleteCollection to remove collection");
+
+                    var ficSug = PiccoFormatsService.ClassifySubjects(new[] { "Accessible book", "Protected DAISY", "Fiction", "Gothic horror", "Vampires" }, new[] { "823.8" });
+                    if (ficSug.Category != "Fiction" || ficSug.DeweyCode != "823.8" || !ficSug.Genres.Any(g => g.Contains("Horror", StringComparison.OrdinalIgnoreCase)))
+                        throw new Exception($"Unexpected fiction suggestion: {ficSug}");
+                    var nfSug = PiccoFormatsService.ClassifySubjects(new[] { "Philosophy", "Game theory", "Internet Archive", "Non-Fiction" });
+                    if (nfSug.Category != "Nonfiction" || nfSug.Genres.Count == 0 || DeweyDecimalCatalog.GetClassCode(nfSug.DeweyCode) != "100")
+                        throw new Exception($"Unexpected nonfiction suggestion: {nfSug}");
+                    if (DeweyDecimalCatalog.NormalizeDeweyCode("823.80") != "823.8" ||
+                        DeweyDecimalCatalog.GetClassCode("823.8") != "800" ||
+                        DeweyDecimalCatalog.GetClassCode("128") != "100" ||
+                        DeweyDecimalCatalog.GetClassCode("005.13") != "000")
+                        throw new Exception("DeweyDecimalCatalog normalization/class lookup failed");
+                    libSvc.SetBookDewey(finLib, reloadedCat, "Dracula.opub", "823.8");
+                    var deweyReloaded = libSvc.LoadCatalog(finLib);
+                    if (libSvc.GetBookMeta(deweyReloaded, "Dracula.opub").DeweyCode != "823.8" ||
+                        libSvc.GetBookDeweyClass(deweyReloaded, "Dracula.opub") != "800")
+                        throw new Exception("Catalog DeweyCode round-trip failed");
+
+                    Console.WriteLine("  PASS mock Library <-> Device sync, progress backup/restore, catalog & capture archive");
                 }
                 finally
                 {
@@ -340,7 +473,30 @@ internal static class Program
                     if (om is null || string.IsNullOrWhiteSpace(om.Title))
                         throw new Exception($"Missing .opub metadata for {Path.GetFileName(srcEpubPath)}");
                     Console.WriteLine($"  PASS convert {Path.GetFileName(srcEpubPath)} -> {res.OutputBytes:N0} B ({rep.ChapterCount} ch, {rep.ParagraphCount} paras)");
+                    var (_, reindexedCount) = OpubConverterService.RebuildOpubProgressSlots(res.OutputPath);
+                    OpubValidationReport reRep = OpubConverterService.ValidateOpub(res.OutputPath);
+                    if (!reRep.Valid || reindexedCount < 1)
+                        throw new Exception($"Re-indexed .opub validation failed for {Path.GetFileName(srcEpubPath)}: {reRep.Summary}");
                 }
+
+                // Deterministic OCR-scan test: 14 tiny front-matter paragraphs + 140 long body paragraphs
+                var ocrParas = new List<(uint Ch, uint Para, long Weight)>();
+                for (uint i = 0; i < 14; i++) ocrParas.Add((i, 0, 100));
+                for (uint i = 0; i < 140; i++) ocrParas.Add((14 + i, 0, 1600));
+                var ocrSlots = OpubConverterService.BuildWeightedProgressSlots(ocrParas);
+                if (ocrSlots[0] != (0u, 0u) || ocrSlots[^1] != (153u, 0u))
+                    throw new Exception("Weighted progress slots missing start/end boundary");
+                for (int si = 1; si < ocrSlots.Count; si++)
+                {
+                    if (ocrSlots[si].Ch < ocrSlots[si - 1].Ch ||
+                        (ocrSlots[si].Ch == ocrSlots[si - 1].Ch && ocrSlots[si].Para <= ocrSlots[si - 1].Para))
+                        throw new Exception("Weighted progress slots not strictly increasing");
+                }
+                int fmSlots = ocrSlots.Count(s => s.Ch < 14);
+                double fmPct = 100.0 * fmSlots / ocrSlots.Count;
+                if (fmPct > 4.0)
+                    throw new Exception($"Expected front-matter slots <= 4%, got {fmPct:0.0}% ({fmSlots}/{ocrSlots.Count})");
+                Console.WriteLine($"  PASS weighted progress slots (OCR front-matter: {fmSlots}/{ocrSlots.Count} = {fmPct:0.0}%)");
 
                 var scanned = dev.ScanLibrary(convTmp);
                 if (scanned.Count != testEpubs.Count || scanned.Any(b => b.Format != "OPUB" || !b.HasCover))
@@ -363,16 +519,18 @@ internal static class Program
             {
                 string settingsJsonPath = Path.Combine(carryTmp, "app_settings.json");
                 var defSettings = PiccoAppSettings.Load(settingsJsonPath);
-                if (!defSettings.ConvertToOpubOnImport || !defSettings.CarryOverProgressOnConvert || !defSettings.CheckForUpdatesOnLaunch || defSettings.CoverScraperSource != "auto" || defSettings.ThemeId != "cyber")
+                if (!defSettings.ConvertToOpubOnImport || !defSettings.CarryOverProgressOnConvert || !defSettings.CheckForUpdatesOnLaunch || !defSettings.AutoSyncFonts || defSettings.DisabledBundledFonts.Count != 0 || defSettings.CoverScraperSource != "auto" || defSettings.ThemeId != "cyber")
                     throw new Exception("AppSettings defaults mismatch");
                 if (ThemeService.OrderedPalettes.Count != 14)
                     throw new Exception($"Expected 14 Cedar themes, got {ThemeService.OrderedPalettes.Count}");
                 defSettings.CoverScraperSource = "applebooks";
                 defSettings.ThemeId = "matcha_moss";
                 defSettings.CheckForUpdatesOnLaunch = false;
+                defSettings.AutoSyncFonts = false;
+                defSettings.DisabledBundledFonts.Add("opendyslexic3");
                 PiccoAppSettings.Save(defSettings, settingsJsonPath);
                 var reloaded = PiccoAppSettings.Load(settingsJsonPath);
-                if (reloaded.CoverScraperSource != "applebooks" || reloaded.ThemeId != "matcha_moss" || reloaded.CheckForUpdatesOnLaunch)
+                if (reloaded.CoverScraperSource != "applebooks" || reloaded.ThemeId != "matcha_moss" || reloaded.CheckForUpdatesOnLaunch || reloaded.AutoSyncFonts || !reloaded.DisabledBundledFonts.Contains("opendyslexic3"))
                     throw new Exception("AppSettings Save/Load round-trip mismatch");
 
                 if (AppVersionInfo.CompareVersions("1.0.1", "1.0.0") <= 0 ||

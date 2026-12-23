@@ -16,6 +16,7 @@ public partial class App : Application
     public static string? InitialViewArg { get; set; }
     public static string? InitialThemeArg { get; set; }
     public static string? RenderPngPathArg { get; set; }
+    public static int? RenderWidthArg { get; set; }
 
     public override void Initialize()
     {
@@ -39,7 +40,8 @@ public partial class App : Application
                 win.ShowActivated = false;
                 win.WindowStartupLocation = WindowStartupLocation.Manual;
                 win.Position = new PixelPoint(-20000, -20000);
-                win.Width = 1220;
+                int rw = RenderWidthArg ?? 1220;
+                win.Width = rw;
                 win.Height = 740;
                 win.Opened += (_, _) =>
                 {
@@ -51,7 +53,7 @@ public partial class App : Application
                             string outPath = Path.GetFullPath(RenderPngPathArg!);
                             Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
                             win.UpdateLayout();
-                            using var rtb = new RenderTargetBitmap(new PixelSize(1220, 740), new Vector(96, 96));
+                            using var rtb = new RenderTargetBitmap(new PixelSize(rw, 740), new Vector(96, 96));
                             rtb.Render(win);
                             rtb.Save(outPath);
                         }

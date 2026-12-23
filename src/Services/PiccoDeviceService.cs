@@ -30,13 +30,16 @@ public sealed record PiccoBookEntry(
     bool HasCover,
     bool HasCache,
     string BookKey,
-    string Uid
+    string Uid,
+    DateTime AddedUtc = default
 );
 
 public sealed record PiccoWallpaperEntry(
     string Filename,
     long SizeBytes,
-    bool IsActiveSleep
+    bool IsActiveSleep,
+    bool IsActiveReaderSleep = false,
+    bool IsActivePowerOff = false
 );
 
 public sealed record PiccoFontEntry(
@@ -62,10 +65,20 @@ public sealed record PiccoReadingStats(
     int[] HourlySeconds
 );
 
+public enum SleepWallpaperTarget
+{
+    Menu,
+    Book,
+    Both,
+    PowerOff
+}
+
 public sealed class PiccoSettingsBundle
 {
     public int SleepScreenCoverMode { get; set; }
     public string SleepWallpaperPath { get; set; } = "";
+    public string ReaderSleepWallpaperPath { get; set; } = "";
+    public string PowerOffWallpaperPath { get; set; } = "";
     public int RefreshFrequency { get; set; } = 3;
     public int SleepTimeout { get; set; } = 2;
     public int StatusBarTitle { get; set; } = 1;
@@ -365,7 +378,7 @@ public sealed class PiccoDeviceService
         return candidates.Count > 0 ? candidates[0] : Path.Combine(onyx, "guest");
     }
 
-    private sealed record BookStateInfo(string BookKey, string Path, string Title, string Author, double Progress);
+    private sealed record BookStateInfo(string BookKey, string Path, string Title, string Author, double Progress, long LastOpenedAt);
 
     private Dictionary<string, BookStateInfo> LoadBookStates(string root)
     {
@@ -385,11 +398,24 @@ public sealed class PiccoDeviceService
                 string title = r.TryGetProperty("title", out var tEl) ? (tEl.GetString() ?? "") : "";
                 string author = r.TryGetProperty("author", out var aEl) ? (aEl.GetString() ?? "") : "";
                 double prog = r.TryGetProperty("progressPercent", out var prEl) ? prEl.GetDouble() : 0.0;
-                var info = new BookStateInfo(Path.GetFileName(bd), path, title, author, prog);
+                long lastOpened = r.TryGetProperty("lastOpenedAt", out var loEl) ? loEl.GetInt64() : 0L;
+                var info = new BookStateInfo(Path.GetFileName(bd), path, title, author, prog, lastOpened);
+
+                void StoreIfNewer(string key)
+                {
+                    if (string.IsNullOrEmpty(key)) return;
+                    if (!map.TryGetValue(key, out BookStateInfo? existing)
+                        || info.LastOpenedAt > existing.LastOpenedAt
+                        || (info.LastOpenedAt == existing.LastOpenedAt && info.Progress > existing.Progress))
+                    {
+                        map[key] = info;
+                    }
+                }
+
                 if (!string.IsNullOrEmpty(path))
                 {
-                    map[path] = info;
-                    map[Path.GetFileName(path)] = info;
+                    StoreIfNewer(path);
+                    StoreIfNewer(Path.GetFileName(path));
                 }
             }
             catch
@@ -495,17 +521,19 @@ public sealed class PiccoDeviceService
             CoverCacheEntry? cache = MatchCoverCache(caches, bookKey, title, uid);
             if (cache is not null && File.Exists(cache.Thumb252)) hasCover = true;
 
+            var fi = new FileInfo(file);
             list.Add(new PiccoBookEntry(
                 fname,
                 ext.TrimStart('.').ToUpperInvariant(),
-                new FileInfo(file).Length,
+                fi.Length,
                 title,
                 author,
                 st?.Progress ?? 0.0,
                 hasCover,
                 cache is not null,
                 bookKey,
-                uid
+                uid,
+                fi.LastWriteTimeUtc
             ));
         }
 
@@ -760,13 +788,33 @@ public sealed class PiccoDeviceService
         }
     }
 
-    public void SetActiveSleepWallpaper(string root, string filename)
+    public void SetSleepWallpaper(string root, string filename, SleepWallpaperTarget target)
     {
         PiccoSettingsBundle cur = GetSettings(root);
-        cur.SleepScreenCoverMode = 1;
-        cur.SleepWallpaperPath = $"/images/{Path.GetFileName(filename)}";
+        string devPath = string.IsNullOrWhiteSpace(filename) ? "" : $"/images/{Path.GetFileName(filename)}";
+        switch (target)
+        {
+            case SleepWallpaperTarget.Menu:
+                cur.SleepWallpaperPath = devPath;
+                break;
+            case SleepWallpaperTarget.Book:
+                cur.ReaderSleepWallpaperPath = devPath;
+                if (!string.IsNullOrEmpty(devPath)) cur.SleepScreenCoverMode = 1;
+                break;
+            case SleepWallpaperTarget.Both:
+                cur.SleepWallpaperPath = devPath;
+                cur.ReaderSleepWallpaperPath = devPath;
+                if (!string.IsNullOrEmpty(devPath)) cur.SleepScreenCoverMode = 1;
+                break;
+            case SleepWallpaperTarget.PowerOff:
+                cur.PowerOffWallpaperPath = devPath;
+                break;
+        }
         SaveSettings(root, cur);
     }
+
+    public void SetActiveSleepWallpaper(string root, string filename)
+        => SetSleepWallpaper(root, filename, SleepWallpaperTarget.Both);
 
     public void UpdateBookMetadata(string root, string filename, string title, string author)
     {
@@ -1023,11 +1071,15 @@ public sealed class PiccoDeviceService
         string imgDir = Path.Combine(root, "images");
         if (!Directory.Exists(imgDir)) return list;
 
-        string activeSleep = GetSettings(root).SleepWallpaperPath;
+        PiccoSettingsBundle settings = GetSettings(root);
         foreach (string f in Directory.GetFiles(imgDir, "*.opg").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
             string fname = Path.GetFileName(f);
-            list.Add(new PiccoWallpaperEntry(fname, new FileInfo(f).Length, activeSleep == $"/images/{fname}"));
+            string devPath = $"/images/{fname}";
+            bool isMenu = string.Equals(settings.SleepWallpaperPath, devPath, StringComparison.OrdinalIgnoreCase);
+            bool isReader = string.Equals(settings.ReaderSleepWallpaperPath, devPath, StringComparison.OrdinalIgnoreCase);
+            bool isPowerOff = string.Equals(settings.PowerOffWallpaperPath, devPath, StringComparison.OrdinalIgnoreCase);
+            list.Add(new PiccoWallpaperEntry(fname, new FileInfo(f).Length, isMenu, isReader, isPowerOff));
         }
         return list;
     }
@@ -1053,10 +1105,7 @@ public sealed class PiccoDeviceService
 
         if (setAsSleep)
         {
-            PiccoSettingsBundle cur = GetSettings(root);
-            cur.SleepScreenCoverMode = 1;
-            cur.SleepWallpaperPath = $"/images/{outName}";
-            SaveSettings(root, cur);
+            SetSleepWallpaper(root, outName, SleepWallpaperTarget.Both);
         }
         return outName;
     }
@@ -1301,6 +1350,8 @@ public sealed class PiccoDeviceService
                 JsonElement r = doc.RootElement;
                 if (r.TryGetProperty("sleepScreenCoverMode", out var v)) b.SleepScreenCoverMode = v.GetInt32();
                 if (r.TryGetProperty("sleepWallpaperPath", out var v2)) b.SleepWallpaperPath = v2.GetString() ?? "";
+                if (r.TryGetProperty("readerSleepWallpaperPath", out var v2r)) b.ReaderSleepWallpaperPath = v2r.GetString() ?? "";
+                if (r.TryGetProperty("powerOffWallpaperPath", out var v2p)) b.PowerOffWallpaperPath = v2p.GetString() ?? "";
                 if (r.TryGetProperty("refreshFrequency", out var v3)) b.RefreshFrequency = v3.GetInt32();
                 if (r.TryGetProperty("sleepTimeout", out var v4)) b.SleepTimeout = v4.GetInt32();
                 if (r.TryGetProperty("statusBarTitle", out var v5)) b.StatusBarTitle = v5.GetInt32();
@@ -1352,6 +1403,8 @@ public sealed class PiccoDeviceService
         {
             obj["sleepScreenCoverMode"] = b.SleepScreenCoverMode;
             obj["sleepWallpaperPath"] = b.SleepWallpaperPath;
+            obj["readerSleepWallpaperPath"] = b.ReaderSleepWallpaperPath;
+            obj["powerOffWallpaperPath"] = b.PowerOffWallpaperPath;
             obj["refreshFrequency"] = b.RefreshFrequency;
             obj["sleepTimeout"] = b.SleepTimeout;
             obj["statusBarTitle"] = b.StatusBarTitle;

@@ -11,6 +11,7 @@ library/
 
 # Local preview screenshots & IDE files
 preview_*.png
+!assets/preview_*.png
 **/__pycache__/
 *.pyc
 *.user

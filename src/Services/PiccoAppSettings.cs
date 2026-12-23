@@ -8,6 +8,8 @@ public sealed class PiccoAppSettings
     public bool CarryOverProgressOnConvert { get; set; } = true;
     public bool AutoTrimArtBorders { get; set; } = true;
     public bool CheckForUpdatesOnLaunch { get; set; } = true;
+    public bool AutoSyncFonts { get; set; } = true;
+    public List<string> DisabledBundledFonts { get; set; } = new();
     public string CoverScraperSource { get; set; } = "auto";
     public string ThemeId { get; set; } = "cyber";
     public string LibraryPath { get; set; } = "";
@@ -57,6 +59,7 @@ public sealed class PiccoAppSettings
                 {
                     if (loaded.CoverScraperSource is not ("auto" or "openlibrary" or "applebooks"))
                         loaded.CoverScraperSource = "auto";
+                    loaded.DisabledBundledFonts ??= new List<string>();
                     loaded.ThemeId = ThemeService.Resolve(loaded.ThemeId).Id;
                     return loaded;
                 }
