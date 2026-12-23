@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <clipPath id="aboveRim">
+      <rect x="0" y="0" width="512" height="199" />
+    </clipPath>
+    <mask id="bmCut">
+      <rect x="0" y="0" width="512" height="512" fill="white" />
+      <g transform="rotate(14 324 214)">
+        <polygon points="333.56,57 359.56,57 359.56,113 346.56,100 333.56,113" fill="black" />
+      </g>
+    </mask>
+    <mask id="stitchCut">
+      <rect x="0" y="0" width="512" height="512" fill="white" />
+      <line x1="104" y1="242" x2="408" y2="242" stroke="black" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="20 14" />
+    </mask>
+  </defs>
+  <g clip-path="url(#aboveRim)" fill="#141418">
+    <rect x="107.25" y="35.25" width="87.5" height="199.5" rx="14" />
+    <rect x="197.25" y="63.25" width="87.5" height="171.5" rx="14" />
+    <g transform="rotate(14 324 214)" mask="url(#bmCut)">
+      <rect x="297.25" y="47.25" width="89.5" height="191.5" rx="14" />
+    </g>
+  </g>
+  <path d="M 96 214 L 416 214 C 428 214 436 222 436 234 L 436 366 C 436 394 420 412 394 422 L 276 468 Q 256 476 236 468 L 118 422 C 92 412 76 394 76 366 L 76 234 C 76 222 84 214 96 214 Z" fill="#141418" mask="url(#stitchCut)" />
+</svg>

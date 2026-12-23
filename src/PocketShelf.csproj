@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>LatestMajor</RollForward>
+    <AssemblyName>PocketShelf</AssemblyName>
+    <Product>Pocket Shelf</Product>
+    <Title>Pocket Shelf</Title>
+    <PocketShelfVersion Condition="'$(PocketShelfVersion)' == ''">1.0.0</PocketShelfVersion>
+    <PocketShelfBuildId Condition="'$(PocketShelfBuildId)' == ''">dev</PocketShelfBuildId>
+    <Version>$(PocketShelfVersion)</Version>
+    <RootNamespace>PocketShelf</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\pocketshelf.ico</ApplicationIcon>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' != '' and (('$([MSBuild]::IsOSPlatform(Windows))' == 'true' and $(RuntimeIdentifier.StartsWith('win'))) or ('$([MSBuild]::IsOSPlatform(Linux))' == 'true' and $(RuntimeIdentifier.StartsWith('linux'))))">true</PublishReadyToRun>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="PocketShelfVersion" Value="$(PocketShelfVersion)" />
+    <AssemblyMetadata Include="PocketShelfBuildId" Value="$(PocketShelfBuildId)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\Fonts\**" CopyToOutputDirectory="PreserveNewest" Link="fonts\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.4" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.4" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.4" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.2.4" />
+    <PackageReference Include="Markdig" Version="0.38.0" />
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+  </ItemGroup>
+</Project>

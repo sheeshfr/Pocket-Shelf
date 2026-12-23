@@ -1,0 +1,40 @@
+Pocket Shelf Bundled E-Ink Font Pack — Licenses & Sources
+===========================================================
+
+All 7 static TrueType (.ttf) fonts bundled in this directory are free and
+open-source for personal and commercial redistribution alongside Pocket Shelf.
+
+1. OpenDyslexic 3 (OpenDyslexic3-Regular.ttf)
+   - Upstream: https://github.com/antijingoist/open-dyslexic
+   - License: OpenDyslexic License (Bitstream Vera / permissive open-source)
+   - Notes: Weighted bottoms and distinct letterforms designed for dyslexic readers.
+
+2. Atkinson Hyperlegible (AtkinsonHyperlegible-Regular.ttf)
+   - Upstream: https://github.com/googlefonts/atkinson-hyperlegible (Braille Institute)
+   - License: SIL Open Font License 1.1 (OFL-1.1)
+   - Notes: High-legibility sans-serif differentiating ambiguous characters (I/l/1, O/0).
+
+3. Literata (Literata-Regular.ttf)
+   - Upstream: https://github.com/googlefonts/literata (TypeTogether)
+   - License: SIL Open Font License 1.1 (OFL-1.1)
+   - Notes: Warm book serif crafted specifically for digital e-readers and long-form fiction.
+
+4. Charis SIL (CharisSIL-Regular.ttf)
+   - Upstream: https://github.com/silnrsi/font-charis (SIL International)
+   - License: SIL Open Font License 1.1 (OFL-1.1)
+   - Notes: Sturdy Charter-inspired serif with crisp strokes on low-DPI E-Ink screens.
+
+5. EB Garamond (EBGaramond-Regular.ttf)
+   - Upstream: https://github.com/octaviopardo/EBGaramond12
+   - License: SIL Open Font License 1.1 (OFL-1.1)
+   - Notes: Classical literary Garamond revival ideal for classics and essays.
+
+6. IBM Plex Serif (IBMPlexSerif-Regular.ttf)
+   - Upstream: https://github.com/IBM/plex
+   - License: SIL Open Font License 1.1 (OFL-1.1)
+   - Notes: Clean modern editorial serif with generous x-height for compact 3.97" displays.
+
+7. Lexend (Lexend-Regular.ttf)
+   - Upstream: https://github.com/googlefonts/lexend
+   - License: SIL Open Font License 1.1 (OFL-1.1)
+   - Notes: Expanded letter-spacing sans-serif designed to reduce visual crowding and improve reading fluency.

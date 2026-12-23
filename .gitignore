@@ -1,0 +1,21 @@
+# Build artifacts
+src/bin/
+src/obj/
+app/
+app-linux/
+dist/
+releases/
+
+# Personal library & user data (never commit books/progress)
+library/
+
+# Local preview screenshots & IDE files
+preview_*.png
+**/__pycache__/
+*.pyc
+*.user
+*.suo
+.vs/
+.vscode/
+.DS_Store
+Thumbs.db
