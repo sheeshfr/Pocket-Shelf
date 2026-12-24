@@ -6,7 +6,7 @@
     <AssemblyName>PocketShelf</AssemblyName>
     <Product>Pocket Stacks</Product>
     <Title>Pocket Stacks</Title>
-    <PocketShelfVersion Condition="'$(PocketShelfVersion)' == ''">1.0.0</PocketShelfVersion>
+    <PocketShelfVersion Condition="'$(PocketShelfVersion)' == ''">1.1.0</PocketShelfVersion>
     <PocketShelfBuildId Condition="'$(PocketShelfBuildId)' == ''">dev</PocketShelfBuildId>
     <Version>$(PocketShelfVersion)</Version>
     <RootNamespace>PocketShelf</RootNamespace>

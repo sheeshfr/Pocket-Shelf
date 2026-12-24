@@ -277,10 +277,12 @@ def upload_release(repo, version, tag, notes):
         "#### Windows Install\n"
         f"Download `{manifest['windowsAssetName']}`, extract anywhere, and run **`PocketShelf.exe`** (self-contained, no .NET install required).\n\n"
         "#### What's Included\n"
-        "- **Cyber** (Violet & Neon Aqua) default theme + 13 more curated light/dark palettes\n"
-        "- **Drag & drop book import** (`.epub`, `.md`, `.txt`, `.rtf`, `.opub`) straight into the Library view\n"
-        "- **Built-in GitHub updater** (Settings → Updates: check on launch, manual check, and one-click Download & Install)\n"
-        "- Native BOOX Picco `.opub` compiler/validator, `.opg` sleep-screen studio, cover search, and 7 bundled E-Ink fonts\n"
+        "- **Stacks Home, Fiction & Nonfiction**: 15-latest `Stacks` home grid, dedicated **Fiction** & **Nonfiction** sidebar subtabs (`800 Literature` separated from Fiction), online DDC auto-classification, custom stacks & drag-and-drop re-shelving\n"
+        "- **Viewport Virtualization**: Custom `VirtualizedCardGrid` with overscan buffering and lazy cover/image decoding so large libraries stay instant\n"
+        "- **Visual Reader Studio & Offline Settings Queueing**: Live `480×800` E-Ink bezel preview with real `.ttf` font rendering, 5 one-click reading profiles, and automatic sync on reconnect\n"
+        "- **Reading State & Streak Vault + Books Finished**: Automatic `library/vault/` backups, Finish/Reset controls, dedicated **Books Finished** view (`≥ 98%`), and Sync **Auto-Hygiene**\n"
+        "- **Dedicated Images Tab & Art Studio**: Monochrome E-Ink cover (`480×720`) & `.opg` sleep-image (`480×800`) studio with non-destructive master originals and byte-exact sync diffing\n"
+        "- **Native `.opub` Conversion & Batch CLI**: Compiles `.epub`, `.md`, `.txt`, and `.rtf` with weighted progress slots, `--import-dir` batch import, 7 bundled E-Ink fonts, 14 themes, and SHA-256 verified auto-updates\n"
     )
 
     rel_url = f"https://api.github.com/repos/{repo}/releases/tags/{urllib.parse.quote(tag)}"

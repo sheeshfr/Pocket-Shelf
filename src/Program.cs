@@ -17,6 +17,7 @@ internal static class Program
         bool generateGames = false;
         string? generateGamesLibDir = null;
         string? previewDir = null;
+        string? importDir = null;
         bool justify = false;
         bool stripToc = false;
         var filteredArgs = new List<string>();
@@ -43,6 +44,9 @@ internal static class Program
                     break;
                 case "--preview-dir" when i + 1 < args.Length:
                     previewDir = args[++i];
+                    break;
+                case "--import-dir" when i + 1 < args.Length:
+                    importDir = args[++i];
                     break;
                 case "--justify":
                     justify = true;
@@ -93,6 +97,11 @@ internal static class Program
             return RunCliGenerateGames(generateGamesLibDir, previewDir);
         }
 
+        if (importDir is not null)
+        {
+            return RunCliImportDir(importDir, App.InitialLibraryArg);
+        }
+
         if (selfTest)
         {
             return RunSelfTests();
@@ -100,6 +109,150 @@ internal static class Program
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(filteredArgs.ToArray());
         return 0;
+    }
+
+    private static int RunCliImportDir(string sourceDir, string? libDirArg)
+    {
+        try
+        {
+            string srcFull = Path.GetFullPath(sourceDir);
+            if (!Directory.Exists(srcFull))
+            {
+                Console.Error.WriteLine($"Source directory not found: {srcFull}");
+                return 1;
+            }
+
+            string libRoot = string.IsNullOrWhiteSpace(libDirArg)
+                ? PiccoAppSettings.ResolveLibraryPath(PiccoAppSettings.Load())
+                : Path.GetFullPath(libDirArg);
+
+            var lib = new PocketLibraryService();
+            lib.EnsureLibraryStructure(libRoot);
+            string booksDir = Path.Combine(libRoot, "books");
+            LibraryCatalogData catalog = lib.LoadCatalog(libRoot);
+
+            string[] supportedExts = { ".epub", ".md", ".markdown", ".txt", ".rtf", ".opub" };
+            var files = Directory.EnumerateFiles(srcFull, "*", SearchOption.TopDirectoryOnly)
+                .Where(f => supportedExts.Contains(Path.GetExtension(f).ToLowerInvariant()))
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            Console.WriteLine($"Importing {files.Count} book(s) from {srcFull} -> {booksDir}");
+            int okCount = 0;
+            int failCount = 0;
+
+            foreach (string file in files)
+            {
+                string ext = Path.GetExtension(file).ToLowerInvariant();
+                string outFn = Path.GetFileNameWithoutExtension(file) + ".opub";
+                string outPath = Path.Combine(booksDir, outFn);
+                EpubMetaResult? em = null;
+                SKBitmap? scrapedCover = null;
+
+                try
+                {
+                    if (ext == ".epub")
+                    {
+                        em = PiccoFormatsService.ReadEpubMeta(file);
+                        if (em.CoverBytes is null || em.CoverBytes.Length == 0)
+                        {
+                            try
+                            {
+                                string q = string.IsNullOrWhiteSpace(em.Author) || em.Author == "Unknown"
+                                    ? em.Title
+                                    : $"{em.Title} {em.Author}";
+                                var hits = PiccoFormatsService.SearchCoversAsync(q, "auto", 6).GetAwaiter().GetResult();
+                                if (hits.Count > 0)
+                                    scrapedCover = PiccoFormatsService.FetchCoverBitmapAsync(hits[0]).GetAwaiter().GetResult();
+                            }
+                            catch { }
+                        }
+                    }
+
+                    string title;
+                    string author;
+                    long outBytes;
+                    OpubValidationReport val;
+
+                    if (ext == ".opub")
+                    {
+                        File.Copy(file, outPath, overwrite: true);
+                        outBytes = new FileInfo(outPath).Length;
+                        val = OpubConverterService.ValidateOpub(outPath);
+                        OpubMetaResult? om = OpubConverterService.ReadOpubMeta(outPath);
+                        title = om?.Title ?? Path.GetFileNameWithoutExtension(file);
+                        author = om?.Author ?? "Unknown";
+                    }
+                    else
+                    {
+                        var opts = new OpubConvertOptions(
+                            AlignMode: "left",
+                            TextIndentEm: 0f,
+                            CoverStyle: "smart",
+                            StripToc: false,
+                            CustomCover: scrapedCover
+                        );
+                        OpubConvertResult res = OpubConverterService.ConvertDocumentToOpub(file, outPath, opts);
+                        val = OpubConverterService.ValidateOpub(outPath);
+                        title = res.Title;
+                        author = res.Author;
+                        outBytes = res.OutputBytes;
+                    }
+
+                    if (!val.Valid)
+                    {
+                        Console.Error.WriteLine($"FAIL {Path.GetFileName(file)}: validation failed ({val.Summary})");
+                        failCount++;
+                        continue;
+                    }
+
+                    BookMetaSuggestion? sug = null;
+                    try
+                    {
+                        sug = PiccoFormatsService.SuggestBookMetadataAsync(
+                            title, author, CancellationToken.None, isbn: em?.Isbn, localSubjects: em?.Subjects)
+                            .GetAwaiter().GetResult();
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"  (online lookup error for {outFn}: {ex.Message})");
+                    }
+
+                    if (sug is not null)
+                    {
+                        lib.SetBookMeta(libRoot, catalog, outFn, sug.Category, sug.Genres, sug.DeweyCode);
+                    }
+
+                    string coverSrc = (em?.CoverBytes?.Length ?? 0) > 0
+                        ? "embedded"
+                        : scrapedCover is not null ? "scraped" : "generated";
+                    Console.WriteLine($"OK: {outFn} ({outBytes:N0} B | CoverDecoded={val.CoverDecoded} [{coverSrc}])");
+                    Console.WriteLine($"    Title={title} | Author={author} | ISBN={(string.IsNullOrEmpty(em?.Isbn) ? "—" : em.Isbn)}");
+                    if (sug is not null)
+                        Console.WriteLine($"    Category={sug.Category} | Dewey={(string.IsNullOrEmpty(sug.DeweyCode) ? "—" : sug.DeweyCode)} | Genres=[{string.Join(", ", sug.Genres)}]");
+                    else
+                        Console.WriteLine("    Metadata=no online match");
+                    okCount++;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"FAIL {Path.GetFileName(file)}: {ex.Message}");
+                    failCount++;
+                }
+                finally
+                {
+                    scrapedCover?.Dispose();
+                }
+            }
+
+            Console.WriteLine($"DONE: {okCount} imported, {failCount} failed.");
+            return failCount == 0 ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"IMPORT DIR FAILED: {ex}");
+            return 1;
+        }
     }
 
     private static int RunCliGenerateGames(string? libDirArg, string? previewDir)
@@ -758,7 +911,41 @@ internal static class Program
                 if (Directory.Exists(docTmp)) Directory.Delete(docTmp, recursive: true);
             }
 
-            Console.WriteLine("ALL C# TESTS PASSED");
+                    if (DeweyDecimalCatalog.FindClass("800")?.ShortName != "Literature")
+                        throw new Exception("Dewey 800 ShortName should be 'Literature'");
+                    var vTop = PocketShelf.Controls.VirtualizedCardGrid.ComputeVisibleRange(
+                        itemCount: 500,
+                        viewportW: 900,
+                        viewportH: 600,
+                        scrollY: 0,
+                        gridOriginY: 10,
+                        cardW: 170,
+                        cardH: 255,
+                        gapX: 14,
+                        gapY: 16,
+                        padding: new Avalonia.Thickness(20, 10, 20, 24),
+                        overscanRows: 2);
+                    int vTopCount = vTop.LastIndex - vTop.FirstIndex + 1;
+                    if (vTop.Columns != 4 || vTop.FirstIndex != 0 || vTopCount <= 0 || vTopCount > 24)
+                        throw new Exception($"VirtualizedCardGrid top range unexpected: {vTop} (count={vTopCount})");
+                    var vMid = PocketShelf.Controls.VirtualizedCardGrid.ComputeVisibleRange(
+                        itemCount: 500,
+                        viewportW: 900,
+                        viewportH: 600,
+                        scrollY: 10000,
+                        gridOriginY: 10,
+                        cardW: 170,
+                        cardH: 255,
+                        gapX: 14,
+                        gapY: 16,
+                        padding: new Avalonia.Thickness(20, 10, 20, 24),
+                        overscanRows: 2);
+                    int vMidCount = vMid.LastIndex - vMid.FirstIndex + 1;
+                    if (vMid.FirstIndex <= 100 || vMid.LastIndex >= 300 || vMidCount <= 0 || vMidCount > 36)
+                        throw new Exception($"VirtualizedCardGrid mid range unexpected: {vMid} (count={vMidCount})");
+                    Console.WriteLine($"  PASS VirtualizedCardGrid range math (top={vTopCount}/500, mid={vMidCount}/500, cols={vTop.Columns})");
+
+                    Console.WriteLine("ALL C# TESTS PASSED");
             return 0;
         }
         catch (Exception ex)

@@ -50,8 +50,14 @@ public partial class MainWindow : Window
     private List<DeviceSyncItem> _syncRoster = new();
 
     private const string QueueCollectionId = "__queue__";
+    private const string FictionCollectionId = "__fiction__";
+    private const string NonfictionCollectionId = "__nonfiction__";
     private const string DeweyCollectionPrefix = "dewey:";
     private const string UncatalogedCollectionId = "dewey:uncataloged";
+
+    private Dictionary<string, Bitmap> _decodedCoverBitmaps = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, Bitmap> _decodedWallpaperBitmaps = new(StringComparer.OrdinalIgnoreCase);
+    private bool _resetCollectionScroll;
 
     private LibraryCatalogData _catalog = new();
     private PocketLibraryService.CachedDeviceSettingsData _deviceSettingsCache = new();
@@ -450,6 +456,37 @@ public partial class MainWindow : Window
         }
     }
 
+    private Bitmap? GetCachedBookCoverBitmap(string filename)
+    {
+        if (_decodedCoverBitmaps.TryGetValue(filename, out Bitmap? cached))
+            return cached;
+        if (!_bookCoverPngs.TryGetValue(filename, out byte[]? png) || png is not { Length: > 0 })
+            return null;
+        Bitmap? bmp = PngBytesToBitmap(png);
+        if (bmp is not null)
+            _decodedCoverBitmaps[filename] = bmp;
+        return bmp;
+    }
+
+    private Bitmap? GetCachedWallpaperBitmap(string filename)
+    {
+        if (_decodedWallpaperBitmaps.TryGetValue(filename, out Bitmap? cached))
+            return cached;
+        if (!_wallpaperPngs.TryGetValue(filename, out byte[]? png) || png is not { Length: > 0 })
+            return null;
+        Bitmap? bmp = PngBytesToBitmap(png);
+        if (bmp is not null)
+            _decodedWallpaperBitmaps[filename] = bmp;
+        return bmp;
+    }
+
+    private void ClearDecodedBitmapCaches()
+    {
+        // Swap fresh dictionaries rather than eagerly disposing bitmaps that may still be mid-frame.
+        _decodedCoverBitmaps = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
+        _decodedWallpaperBitmaps = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
+    }
+
     private void UpdateSidebarBrandLogo(bool isLight)
     {
         if (SidebarBrandIcon is null) return;
@@ -697,6 +734,8 @@ public partial class MainWindow : Window
             _autoCollapsedSidebar = shouldAutoCollapse;
             ApplySidebarVisualState();
             RenderLibraryHome();
+            if (_currentView == "collection" && string.Equals(_activeCollectionId, NonfictionCollectionId, StringComparison.Ordinal))
+                RenderCollectionView();
         }
     }
 
@@ -763,7 +802,7 @@ public partial class MainWindow : Window
     private void UpdateBackButtonState()
     {
         if (TopbarBackBtn is null) return;
-        bool canGoBack = _navHistory.Count > 0 || _currentView is "detail" or "artdetail";
+        bool canGoBack = _navHistory.Count > 0 || _currentView is "detail" or "artdetail" or "finished";
         TopbarBackBtn.IsEnabled = canGoBack;
         TopbarBackBtn.Opacity = canGoBack ? 1.0 : 0.35;
     }
@@ -828,6 +867,16 @@ public partial class MainWindow : Window
                 viewTag = "library";
                 _currentLibraryTab = "sleep";
                 break;
+            case "fiction":
+                viewTag = "collection";
+                _activeCollectionId = FictionCollectionId;
+                _resetCollectionScroll = true;
+                break;
+            case "nonfiction":
+                viewTag = "collection";
+                _activeCollectionId = NonfictionCollectionId;
+                _resetCollectionScroll = true;
+                break;
             case "artstudio":
             case "studio":
                 viewTag = "artstudio";
@@ -863,7 +912,7 @@ public partial class MainWindow : Window
                 break;
         }
 
-        if (viewTag is not ("library" or "collection" or "detail" or "artdetail" or "device" or "artstudio" or "settings"))
+        if (viewTag is not ("library" or "collection" or "detail" or "artdetail" or "device" or "finished" or "artstudio" or "settings"))
             viewTag = "library";
 
         _currentView = viewTag;
@@ -873,6 +922,7 @@ public partial class MainWindow : Window
         BookDetailView.IsVisible = viewTag == "detail";
         ArtDetailView.IsVisible = viewTag == "artdetail";
         DeviceView.IsVisible = viewTag == "device";
+        if (FinishedBooksView is not null) FinishedBooksView.IsVisible = viewTag == "finished";
         ArtStudioView.IsVisible = viewTag == "artstudio";
         SettingsView.IsVisible = viewTag == "settings";
 
@@ -897,6 +947,10 @@ public partial class MainWindow : Window
             RenderDeviceHome();
             UpdateTransferBar();
         }
+        if (viewTag == "finished")
+        {
+            RenderFinishedBooksView();
+        }
         if (viewTag == "artstudio")
         {
             UpdateArtStudioModeUi();
@@ -918,7 +972,7 @@ public partial class MainWindow : Window
         bool inStacks = (_currentView == "library" && _currentLibraryTab != "sleep") || _currentView == "detail";
         bool inCol = _currentView == "collection";
         bool inQueue = inCol && string.Equals(_activeCollectionId, QueueCollectionId, StringComparison.Ordinal);
-        bool inDev = _currentView == "device";
+        bool inDev = _currentView is "device" or "finished";
         bool inStudio = _currentView == "artstudio";
         bool inSet = _currentView == "settings";
 
@@ -945,6 +999,7 @@ public partial class MainWindow : Window
         if (TopbarDeviceBar is not null) TopbarDeviceBar.IsVisible = _currentView == "device" && IsDeviceConnected;
         TopbarBookDetailBar.IsVisible = _currentView == "detail";
         if (TopbarArtDetailBar is not null) TopbarArtDetailBar.IsVisible = _currentView == "artdetail";
+        if (TopbarFinishedBooksBar is not null) TopbarFinishedBooksBar.IsVisible = _currentView == "finished";
         TopbarArtStudioBar.IsVisible = _currentView == "artstudio";
         UpdateBackButtonState();
     }
@@ -1196,6 +1251,7 @@ public partial class MainWindow : Window
         _bookCoverPngs = local.BookCoverPngs;
         _wallpapers = local.Wallpapers;
         _wallpaperPngs = local.WallpaperPngs;
+        ClearDecodedBitmapCaches();
         _customFonts = local.CustomFonts;
         _windowsFonts = local.WindowsFonts;
         _archivedCaptures = local.ArchivedCaptures;
@@ -1308,6 +1364,8 @@ public partial class MainWindow : Window
         RenderWallpapers();
         RenderFonts();
         RenderDeviceHome();
+        if (_currentView == "finished")
+            RenderFinishedBooksView();
         UpdateTransferBar();
     }
 
@@ -1515,15 +1573,21 @@ public partial class MainWindow : Window
         });
     }
 
-    // --- Library Home (Recently Added + Images) ---
+    // --- Stacks Home (15 Latest Books Grid, Virtualized) ---
+
+    private void OnLibHomeSeeAllClicked(object? sender, RoutedEventArgs e)
+        => SwitchLibraryTab("books");
 
     private void RenderLibraryHome()
     {
-        if (LibHomeShelvesPanel is null || LibHomeEmptyHost is null) return;
-        LibHomeShelvesPanel.Children.Clear();
+        if (LibHomeBooksGrid is null || LibHomeEmptyHost is null) return;
 
         if (_books.Count == 0)
         {
+            if (LibHomeHeaderRow is not null) LibHomeHeaderRow.IsVisible = false;
+            if (LibHomeSeeAllBtn is not null) LibHomeSeeAllBtn.IsVisible = false;
+            LibHomeBooksGrid.Clear();
+
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
             var importBtn = new Button { Classes = { "primaryPillBtn" }, Content = "Import Book" };
             importBtn.Click += OnOpenImportModalClicked;
@@ -1562,107 +1626,54 @@ public partial class MainWindow : Window
 
         LibHomeEmptyHost.IsVisible = false;
         LibHomeEmptyHost.Content = null;
+        if (LibHomeHeaderRow is not null) LibHomeHeaderRow.IsVisible = true;
+        if (LibHomeSeeAllBtn is not null) LibHomeSeeAllBtn.IsVisible = _books.Count > 15;
 
-        // 1. Stacks grid (clickable Dewey + Custom stacks right on Home)
-        var stackEntries = BuildStackEntries();
-        if (stackEntries.Count > 0 || _books.Count > 0)
-        {
-            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 0, 0, 2) };
-            header.Children.Add(new TextBlock
-            {
-                Text = "Stacks",
-                FontSize = 15,
-                FontWeight = FontWeight.Bold,
-                Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA"),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            var actionsPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-            int uncatCount = _books.Count(b => string.IsNullOrEmpty(_library.GetBookDeweyClass(_catalog, b.Filename)));
-            if (uncatCount > 0)
-            {
-                var classifyBtn = new Button
-                {
-                    Classes = { "secondaryPillBtn" },
-                    Content = $"Classify Uncataloged ({uncatCount})",
-                    MinHeight = 26,
-                    Height = 26,
-                    Padding = new Thickness(10, 2),
-                    FontSize = 11
-                };
-                classifyBtn.Click += async (_, _) => await AutoClassifyUncatalogedAsync(classifyBtn);
-                actionsPanel.Children.Add(classifyBtn);
-            }
-            var newStackBtn = new Button
-            {
-                Classes = { "chromeBtn" },
-                Content = "+ New Stack",
-                FontSize = 11.5,
-                Foreground = ResBrush("AccentBrush", "#A1A1AA"),
-                Padding = new Thickness(8, 2)
-            };
-            newStackBtn.Click += OnOpenNewCollectionModalClicked;
-            actionsPanel.Children.Add(newStackBtn);
-            Grid.SetColumn(actionsPanel, 1);
-            header.Children.Add(actionsPanel);
-
-            double curW = Bounds.Width > 0 ? Bounds.Width : Width;
-            bool useTwoCols = !_autoCollapsedSidebar && curW >= AutoCollapseSidebarWidth && stackEntries.Count >= 2;
-
-            Control stacksBody;
-            if (useTwoCols)
-            {
-                int leftCount = (stackEntries.Count + 1) / 2;
-                var leftCol = new StackPanel { Spacing = 10 };
-                var rightCol = new StackPanel { Spacing = 10 };
-                for (int i = 0; i < stackEntries.Count; i++)
-                {
-                    Control card = BuildHomeStackCard(stackEntries[i]);
-                    if (i < leftCount) leftCol.Children.Add(card);
-                    else rightCol.Children.Add(card);
-                }
-                var grid = new Grid
-                {
-                    ColumnDefinitions = new ColumnDefinitions("Auto,14,Auto"),
-                    HorizontalAlignment = HorizontalAlignment.Center
-                };
-                Grid.SetColumn(leftCol, 0);
-                Grid.SetColumn(rightCol, 2);
-                grid.Children.Add(leftCol);
-                grid.Children.Add(rightCol);
-                stacksBody = grid;
-            }
-            else
-            {
-                var rowsStack = new StackPanel
-                {
-                    Spacing = 10,
-                    HorizontalAlignment = HorizontalAlignment.Center
-                };
-                foreach (SidebarStackEntry entry in stackEntries)
-                    rowsStack.Children.Add(BuildHomeStackCard(entry));
-                stacksBody = rowsStack;
-            }
-
-            LibHomeShelvesPanel.Children.Add(new StackPanel
-            {
-                Spacing = 10,
-                Children = { header, stacksBody }
-            });
-        }
-
-        // 2. Recently Added
         var recentlyAdded = _books
             .OrderByDescending(b => b.AddedUtc)
             .ThenBy(b => b.Title, StringComparer.OrdinalIgnoreCase)
-            .Take(12)
+            .Take(15)
             .ToList();
-        AddBookShelfRow(
-            LibHomeShelvesPanel,
-            "Recently Added",
-            "See all →",
-            () => SwitchLibraryTab("books"),
-            recentlyAdded.Select(b => BuildBookShelfCard(b, showProgressOverlay: false))
-        );
+
+        LibHomeBooksGrid.SetItems(recentlyAdded, b => BuildBookCard(b, forVirtualizedGrid: true));
+    }
+
+    private Control BuildDeweyStacksHeader(IReadOnlyList<SidebarStackEntry> stackEntries)
+    {
+        double curW = Bounds.Width > 0 ? Bounds.Width : Width;
+        bool useTwoCols = !_autoCollapsedSidebar && curW >= AutoCollapseSidebarWidth && stackEntries.Count >= 2;
+
+        if (useTwoCols)
+        {
+            int leftCount = (stackEntries.Count + 1) / 2;
+            var leftCol = new StackPanel { Spacing = 10 };
+            var rightCol = new StackPanel { Spacing = 10 };
+            for (int i = 0; i < stackEntries.Count; i++)
+            {
+                Control card = BuildHomeStackCard(stackEntries[i]);
+                if (i < leftCount) leftCol.Children.Add(card);
+                else rightCol.Children.Add(card);
+            }
+            var grid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,14,Auto"),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            Grid.SetColumn(leftCol, 0);
+            Grid.SetColumn(rightCol, 2);
+            grid.Children.Add(leftCol);
+            grid.Children.Add(rightCol);
+            return grid;
+        }
+
+        var rowsStack = new StackPanel
+        {
+            Spacing = 10,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        foreach (SidebarStackEntry entry in stackEntries)
+            rowsStack.Children.Add(BuildHomeStackCard(entry));
+        return rowsStack;
     }
 
     private Control BuildHomeStackCard(SidebarStackEntry entry)
@@ -1670,12 +1681,12 @@ public partial class MainWindow : Window
         List<PiccoBookEntry> stackBooks;
         if (entry.IsUncataloged)
         {
-            stackBooks = _books.Where(b => string.IsNullOrEmpty(_library.GetBookDeweyClass(_catalog, b.Filename))).ToList();
+            stackBooks = _books.Where(b => !_library.IsBookFiction(_catalog, b.Filename) && string.IsNullOrEmpty(_library.GetBookDeweyClass(_catalog, b.Filename))).ToList();
         }
         else if (entry.IsDewey)
         {
             string clsCode = entry.TargetId[DeweyCollectionPrefix.Length..];
-            stackBooks = _books.Where(b => string.Equals(_library.GetBookDeweyClass(_catalog, b.Filename), clsCode, StringComparison.Ordinal)).ToList();
+            stackBooks = _books.Where(b => !_library.IsBookFiction(_catalog, b.Filename) && string.Equals(_library.GetBookDeweyClass(_catalog, b.Filename), clsCode, StringComparison.Ordinal)).ToList();
         }
         else
         {
@@ -1702,7 +1713,7 @@ public partial class MainWindow : Window
         foreach (PiccoBookEntry bk in recentBooks)
         {
             Control thumbContent;
-            if (_bookCoverPngs.TryGetValue(bk.Filename, out byte[]? png) && png is { Length: > 0 } && PngBytesToBitmap(png) is Bitmap bmp)
+            if (GetCachedBookCoverBitmap(bk.Filename) is Bitmap bmp)
             {
                 var img = new Image { Source = bmp, Stretch = Stretch.UniformToFill };
                 RenderOptions.SetBitmapInterpolationMode(img, BitmapInterpolationMode.HighQuality);
@@ -1982,7 +1993,7 @@ public partial class MainWindow : Window
 
     private void RenderBookCards()
     {
-        BooksWrapPanel.Children.Clear();
+        if (BooksGrid is null) return;
         string q = (SearchBox.Text ?? "").Trim();
 
         IEnumerable<PiccoBookEntry> list = _books;
@@ -2018,12 +2029,14 @@ public partial class MainWindow : Window
 
         if (_books.Count == 0 && string.IsNullOrEmpty(q) && _libCategoryFilter == "all" && string.IsNullOrEmpty(_libGenreFilter))
         {
+            BooksGrid.Clear();
             RenderEmptyLibraryCard();
             return;
         }
 
         if (items.Count == 0)
         {
+            BooksGrid.Clear();
             LibBooksEmptyHost.Content = new TextBlock
             {
                 Text = "No books match your filters.",
@@ -2038,10 +2051,7 @@ public partial class MainWindow : Window
         LibBooksEmptyHost.IsVisible = false;
         LibBooksEmptyHost.Content = null;
 
-        foreach (PiccoBookEntry book in items)
-        {
-            BooksWrapPanel.Children.Add(BuildBookCard(book));
-        }
+        BooksGrid.SetItems(items, book => BuildBookCard(book, forVirtualizedGrid: true));
     }
 
     private void RenderEmptyLibraryCard()
@@ -2081,7 +2091,7 @@ public partial class MainWindow : Window
         LibBooksEmptyHost.IsVisible = true;
     }
 
-    private Control BuildBookCard(PiccoBookEntry book)
+    private Control BuildBookCard(PiccoBookEntry book, bool forVirtualizedGrid = false)
     {
         bool isEpub = book.Format == "EPUB";
         bool isTxt = book.Format == "TXT";
@@ -2096,8 +2106,7 @@ public partial class MainWindow : Window
             ClipToBounds = true
         };
 
-        _bookCoverPngs.TryGetValue(book.Filename, out byte[]? covPng);
-        Bitmap? avCov = PngBytesToBitmap(covPng);
+        Bitmap? avCov = GetCachedBookCoverBitmap(book.Filename);
         if (avCov is not null)
         {
             var img = new Image
@@ -2230,7 +2239,8 @@ public partial class MainWindow : Window
         {
             Classes = { "gameCoverCardBtn" },
             Width = 170,
-            Margin = new Thickness(0, 0, 14, 16),
+            Height = forVirtualizedGrid ? 255 : double.NaN,
+            Margin = forVirtualizedGrid ? new Thickness(0) : new Thickness(0, 0, 14, 16),
             Content = surface
         };
         btn.Click += (_, _) =>
@@ -2270,8 +2280,7 @@ public partial class MainWindow : Window
         string title = bk?.Title ?? Path.GetFileNameWithoutExtension(filename);
         string mono = MakeMonogram(title);
 
-        _bookCoverPngs.TryGetValue(filename, out byte[]? covPng);
-        Bitmap? avCov = PngBytesToBitmap(covPng);
+        Bitmap? avCov = GetCachedBookCoverBitmap(filename);
 
         var coverContent = new Panel();
         if (avCov is not null)
@@ -2551,6 +2560,20 @@ public partial class MainWindow : Window
                 HideTransferQueuePreview(delayMs: 320);
             }
         }
+        else if (targetId == FictionCollectionId)
+        {
+            _activeQueuePreviewFilename = null;
+            HideTransferQueuePreview(delayMs: 0);
+            _library.SetBookCategory(_libraryRoot, _catalog, filename, "Fiction");
+            ShowToast($"Moved \"{display}\" to Fiction");
+        }
+        else if (targetId == NonfictionCollectionId)
+        {
+            _activeQueuePreviewFilename = null;
+            HideTransferQueuePreview(delayMs: 0);
+            _library.SetBookCategory(_libraryRoot, _catalog, filename, "Nonfiction");
+            ShowToast($"Moved \"{display}\" to Nonfiction");
+        }
         else if (targetId.StartsWith(DeweyCollectionPrefix, StringComparison.Ordinal) && targetId != UncatalogedCollectionId)
         {
             _activeQueuePreviewFilename = null;
@@ -2604,8 +2627,7 @@ public partial class MainWindow : Window
         string mono = MakeMonogram(title);
         bool alreadyQueued = _library.IsBookQueued(_catalog, filename);
 
-        _bookCoverPngs.TryGetValue(filename, out byte[]? covPng);
-        Bitmap? avCov = PngBytesToBitmap(covPng);
+        Bitmap? avCov = GetCachedBookCoverBitmap(filename);
 
         if (!isMini)
         {
@@ -2696,13 +2718,14 @@ public partial class MainWindow : Window
         string? CustomId
     );
 
-    private List<SidebarStackEntry> BuildStackEntries()
+    private List<SidebarStackEntry> BuildNonfictionDeweyStackEntries()
     {
         var entries = new List<SidebarStackEntry>();
         int uncatalogedCount = 0;
         var countsByClass = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (PiccoBookEntry bk in _books)
         {
+            if (_library.IsBookFiction(_catalog, bk.Filename)) continue;
             string cls = _library.GetBookDeweyClass(_catalog, bk.Filename);
             if (string.IsNullOrEmpty(cls)) uncatalogedCount++;
             else countsByClass[cls] = countsByClass.TryGetValue(cls, out int prev) ? prev + 1 : 1;
@@ -2729,27 +2752,11 @@ public partial class MainWindow : Window
                 TargetId: UncatalogedCollectionId,
                 BadgeText: "---",
                 ShortName: "Uncataloged",
-                FullTitle: "Uncataloged",
+                FullTitle: "Uncataloged Nonfiction",
                 Count: uncatalogedCount,
                 IsDewey: false,
                 IsUncataloged: true,
                 CustomId: null
-            ));
-        }
-
-        var libStems = new HashSet<string>(_books.Select(b => PocketLibraryService.SafeStem(b.Filename)), StringComparer.OrdinalIgnoreCase);
-        foreach (BookCollection col in _catalog.Collections)
-        {
-            int count = col.BookStems.Count(s => libStems.Contains(s));
-            entries.Add(new SidebarStackEntry(
-                TargetId: col.Id,
-                BadgeText: MakeMonogram(col.Name),
-                ShortName: col.Name,
-                FullTitle: col.Name,
-                Count: count,
-                IsDewey: false,
-                IsUncataloged: false,
-                CustomId: col.Id
             ));
         }
 
@@ -2768,56 +2775,64 @@ public partial class MainWindow : Window
         MiniCollectionsPanel.Children.Clear();
         _sidebarDropTargets.Clear();
 
-        var entries = BuildStackEntries();
-        if (StacksSubNavHost is not null) StacksSubNavHost.IsVisible = entries.Count > 0;
-        MiniCollectionsPanel.IsVisible = entries.Count > 0;
+        var libStems = new HashSet<string>(_books.Select(b => PocketLibraryService.SafeStem(b.Filename)), StringComparer.OrdinalIgnoreCase);
 
-        if (entries.Count == 0) return;
+        // Permanent primary subtabs under Stacks: Fiction & Nonfiction, followed by any custom stacks.
+        var entries = new List<(string TargetId, string Label, string Tooltip, string GlyphData, bool IsPrimary, bool IsActive)>
+        {
+            (
+                FictionCollectionId,
+                "Fiction",
+                "Fiction",
+                "M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z",
+                true,
+                _currentView == "collection" && string.Equals(_activeCollectionId, FictionCollectionId, StringComparison.Ordinal)
+            ),
+            (
+                NonfictionCollectionId,
+                "Nonfiction",
+                "Nonfiction · Dewey Stacks",
+                "M4 10h3v7H4zm6.5 0h3v7h-3zM2 19h20v3H2zm15-9h3v7h-3zM12 1L2 6v2h20V6z",
+                true,
+                _currentView == "collection" && (
+                    string.Equals(_activeCollectionId, NonfictionCollectionId, StringComparison.Ordinal) ||
+                    string.Equals(_activeCollectionId, UncatalogedCollectionId, StringComparison.Ordinal) ||
+                    (_activeCollectionId?.StartsWith(DeweyCollectionPrefix, StringComparison.Ordinal) ?? false))
+            )
+        };
+
+        foreach (BookCollection col in _catalog.Collections)
+        {
+            _ = col.BookStems.Count(s => libStems.Contains(s));
+            entries.Add((
+                col.Id,
+                col.Name,
+                col.Name,
+                "M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z",
+                false,
+                _currentView == "collection" && string.Equals(_activeCollectionId, col.Id, StringComparison.OrdinalIgnoreCase)
+            ));
+        }
+
+        if (StacksSubNavHost is not null) StacksSubNavHost.IsVisible = true;
+        MiniCollectionsPanel.IsVisible = true;
 
         bool canCollapse = entries.Count >= 3;
         int visibleCount = (canCollapse && !_stacksSidebarExpanded) ? 2 : entries.Count;
 
         for (int i = 0; i < visibleCount; i++)
         {
-            SidebarStackEntry entry = entries[i];
-            bool active = _currentView == "collection" && string.Equals(_activeCollectionId, entry.TargetId, StringComparison.OrdinalIgnoreCase);
+            var entry = entries[i];
 
-            Control leading;
-            if (entry.IsDewey || entry.IsUncataloged)
+            var leading = new PathIcon
             {
-                leading = new Border
-                {
-                    Background = active ? ResBrush("AccentBrush", "#10B981") : ResBrush("PanelInnerBrush", "#121216"),
-                    BorderBrush = active ? ResBrush("AccentBrush", "#10B981") : ResBrush("BorderSubtleBrush", "#2A2F3E"),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(4, 1),
-                    Margin = new Thickness(0, 0, 6, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock
-                    {
-                        Text = entry.BadgeText,
-                        FontFamily = new FontFamily("Consolas, monospace"),
-                        FontSize = 9.5,
-                        FontWeight = FontWeight.Bold,
-                        Foreground = active
-                            ? ResBrush("BtnPrimaryFgBrush", "#000000")
-                            : (entry.IsUncataloged ? ResBrush("TextMutedBrush", "#A1A1AA") : ResBrush("AccentBrush", "#10B981"))
-                    }
-                };
-            }
-            else
-            {
-                leading = new PathIcon
-                {
-                    Width = 12,
-                    Height = 12,
-                    Data = Geometry.Parse("M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"),
-                    Foreground = active ? ResBrush("AccentBrush", "#10B981") : ResBrush("TextMutedBrush", "#A1A1AA"),
-                    Margin = new Thickness(0, 0, 7, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-            }
+                Width = 13,
+                Height = 13,
+                Data = Geometry.Parse(entry.GlyphData),
+                Foreground = entry.IsActive ? ResBrush("AccentBrush", "#10B981") : ResBrush("TextMutedBrush", "#A1A1AA"),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
 
             var rowGrid = new Grid
             {
@@ -2827,8 +2842,8 @@ public partial class MainWindow : Window
                     leading,
                     new TextBlock
                     {
-                        Text = entry.ShortName,
-                        FontSize = 11.5,
+                        Text = entry.Label,
+                        FontSize = 12,
                         TextTrimming = TextTrimming.CharacterEllipsis,
                         VerticalAlignment = VerticalAlignment.Center,
                         [Grid.ColumnProperty] = 1
@@ -2840,36 +2855,35 @@ public partial class MainWindow : Window
             {
                 Classes = { "sidebarColBtn" },
                 Margin = new Thickness(2, 1, 6, 1),
-                Padding = new Thickness(6, 4),
-                MinHeight = 27,
+                Padding = new Thickness(7, 4),
+                MinHeight = 28,
                 Content = rowGrid
             };
-            if (active) btn.Classes.Add("active");
-            ToolTip.SetTip(btn, entry.FullTitle);
+            if (entry.IsActive) btn.Classes.Add("active");
+            ToolTip.SetTip(btn, entry.Tooltip);
             string capturedId = entry.TargetId;
             btn.Click += (_, _) => OpenCollectionView(capturedId);
             CollectionsSidebarPanel.Children.Add(btn);
-            if (!entry.IsUncataloged)
-            {
-                string dropName = entry.IsDewey ? $"{entry.BadgeText} {entry.ShortName}" : entry.ShortName;
-                _sidebarDropTargets.Add((btn, capturedId, dropName));
-            }
+            _sidebarDropTargets.Add((btn, capturedId, entry.Label));
 
             var miniBtn = new Button
             {
                 Classes = { "sidebarMiniColBtn" },
-                FontFamily = (entry.IsDewey || entry.IsUncataloged) ? new FontFamily("Consolas, monospace") : FontFamily.Default,
-                Content = entry.IsUncataloged ? "???" : entry.BadgeText
+                Content = new PathIcon
+                {
+                    Width = 15,
+                    Height = 15,
+                    Data = Geometry.Parse(entry.GlyphData),
+                    Foreground = entry.IsActive ? ResBrush("AccentBrush", "#10B981") : ResBrush("TextMutedBrush", "#A1A1AA"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
             };
-            if (active) miniBtn.Classes.Add("active");
-            ToolTip.SetTip(miniBtn, entry.FullTitle);
+            if (entry.IsActive) miniBtn.Classes.Add("active");
+            ToolTip.SetTip(miniBtn, entry.Tooltip);
             miniBtn.Click += (_, _) => OpenCollectionView(capturedId);
             MiniCollectionsPanel.Children.Add(miniBtn);
-            if (!entry.IsUncataloged)
-            {
-                string dropName = entry.IsDewey ? $"{entry.BadgeText} {entry.ShortName}" : entry.ShortName;
-                _sidebarDropTargets.Add((miniBtn, capturedId, dropName));
-            }
+            _sidebarDropTargets.Add((miniBtn, capturedId, entry.Label));
         }
 
         if (canCollapse)
@@ -2918,8 +2932,17 @@ public partial class MainWindow : Window
             var miniToggleBtn = new Button
             {
                 Classes = { "sidebarMiniColBtn" },
-                FontSize = 10,
-                Content = _stacksSidebarExpanded ? "▴" : $"+{hiddenCount}"
+                Content = new PathIcon
+                {
+                    Width = 13,
+                    Height = 13,
+                    Foreground = ResBrush("TextMutedBrush", "#A1A1AA"),
+                    Data = Geometry.Parse(_stacksSidebarExpanded
+                        ? "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z"
+                        : "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
             };
             ToolTip.SetTip(miniToggleBtn, _stacksSidebarExpanded ? "Show fewer stacks" : $"Show {hiddenCount} more stack{(hiddenCount == 1 ? "" : "s")}");
             miniToggleBtn.Click += (_, _) =>
@@ -2936,26 +2959,31 @@ public partial class MainWindow : Window
 
     private void OpenCollectionView(string collectionId)
     {
+        _resetCollectionScroll = !string.Equals(_activeCollectionId, collectionId, StringComparison.OrdinalIgnoreCase);
         _activeCollectionId = collectionId;
         SwitchView("collection");
     }
 
     private void RenderCollectionView()
     {
-        if (CollectionBooksWrapPanel is null || CollectionEmptyHost is null) return;
-        CollectionBooksWrapPanel.Children.Clear();
+        if (CollectionBooksGrid is null || CollectionEmptyHost is null) return;
+
+        bool resetScroll = _resetCollectionScroll;
+        _resetCollectionScroll = false;
 
         bool isQueue = string.Equals(_activeCollectionId, QueueCollectionId, StringComparison.Ordinal);
+        bool isFiction = string.Equals(_activeCollectionId, FictionCollectionId, StringComparison.Ordinal);
+        bool isNonfiction = string.Equals(_activeCollectionId, NonfictionCollectionId, StringComparison.Ordinal);
         bool isUncataloged = string.Equals(_activeCollectionId, UncatalogedCollectionId, StringComparison.Ordinal);
         bool isDewey = !isUncataloged && (_activeCollectionId?.StartsWith(DeweyCollectionPrefix, StringComparison.Ordinal) ?? false);
         string deweyClassCode = isDewey ? _activeCollectionId![DeweyCollectionPrefix.Length..] : "";
         DeweyClassInfo? deweyClass = isDewey ? DeweyDecimalCatalog.FindClass(deweyClassCode) : null;
 
-        BookCollection? col = (!isQueue && !isUncataloged && !isDewey)
+        BookCollection? col = (!isQueue && !isFiction && !isNonfiction && !isUncataloged && !isDewey)
             ? _catalog.Collections.FirstOrDefault(c => string.Equals(c.Id, _activeCollectionId, StringComparison.OrdinalIgnoreCase))
             : null;
 
-        if (!isQueue && !isUncataloged && !isDewey && col is null)
+        if (!isQueue && !isFiction && !isNonfiction && !isUncataloged && !isDewey && col is null)
         {
             SwitchView("library-home");
             return;
@@ -2966,27 +2994,31 @@ public partial class MainWindow : Window
             return;
         }
 
-        bool isCustom = col is not null;
-        ColAutoClassifyBtn.IsVisible = isUncataloged;
-        ColRenameBtn.IsVisible = isCustom;
-        ColDeleteBtn.IsVisible = isCustom;
-        ColClearQueueBtn.IsVisible = isQueue;
-        ColSyncNowBtn.IsVisible = isQueue;
-        ColSyncNowBtn.IsEnabled = IsDeviceConnected && !_isTransferring;
+        string q = (SearchBox?.Text ?? "").Trim();
 
         List<PiccoBookEntry> books;
+        int uncatNonfictionCount = 0;
         if (isQueue)
         {
             var targetStems = new HashSet<string>(_catalog.TransferQueueStems, StringComparer.OrdinalIgnoreCase);
             books = _books.Where(b => targetStems.Contains(PocketLibraryService.SafeStem(b.Filename))).ToList();
         }
+        else if (isFiction)
+        {
+            books = _books.Where(b => _library.IsBookFiction(_catalog, b.Filename)).ToList();
+        }
+        else if (isNonfiction)
+        {
+            books = _books.Where(b => !_library.IsBookFiction(_catalog, b.Filename)).ToList();
+            uncatNonfictionCount = books.Count(b => string.IsNullOrEmpty(_library.GetBookDeweyClass(_catalog, b.Filename)));
+        }
         else if (isUncataloged)
         {
-            books = _books.Where(b => string.IsNullOrEmpty(_library.GetBookDeweyClass(_catalog, b.Filename))).ToList();
+            books = _books.Where(b => !_library.IsBookFiction(_catalog, b.Filename) && string.IsNullOrEmpty(_library.GetBookDeweyClass(_catalog, b.Filename))).ToList();
         }
         else if (isDewey)
         {
-            books = _books.Where(b => string.Equals(_library.GetBookDeweyClass(_catalog, b.Filename), deweyClass!.Code, StringComparison.Ordinal)).ToList();
+            books = _books.Where(b => !_library.IsBookFiction(_catalog, b.Filename) && string.Equals(_library.GetBookDeweyClass(_catalog, b.Filename), deweyClass!.Code, StringComparison.Ordinal)).ToList();
         }
         else
         {
@@ -2994,7 +3026,14 @@ public partial class MainWindow : Window
             books = _books.Where(b => targetStems.Contains(PocketLibraryService.SafeStem(b.Filename))).ToList();
         }
 
-        string q = (SearchBox?.Text ?? "").Trim();
+        bool isCustom = col is not null;
+        ColAutoClassifyBtn.IsVisible = isUncataloged || (isNonfiction && uncatNonfictionCount > 0);
+        ColRenameBtn.IsVisible = isCustom;
+        ColDeleteBtn.IsVisible = isCustom;
+        ColClearQueueBtn.IsVisible = isQueue;
+        ColSyncNowBtn.IsVisible = isQueue;
+        ColSyncNowBtn.IsEnabled = IsDeviceConnected && !_isTransferring;
+
         if (!string.IsNullOrEmpty(q))
         {
             books = books.Where(b =>
@@ -3003,7 +3042,7 @@ public partial class MainWindow : Window
                 b.Filename.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
-        books = isDewey
+        books = (isDewey || isNonfiction)
             ? books.OrderBy(b => _library.GetBookMeta(_catalog, b.Filename).DeweyCode, StringComparer.Ordinal)
                    .ThenBy(b => b.Title, StringComparer.OrdinalIgnoreCase).ToList()
             : books.OrderBy(b => b.Title, StringComparer.OrdinalIgnoreCase).ToList();
@@ -3015,10 +3054,20 @@ public partial class MainWindow : Window
                 ? "Drag books here to earmark for your next Picco sync"
                 : $"{books.Count} book{(books.Count == 1 ? "" : "s")} earmarked for next sync · auto-clears after sync";
         }
+        else if (isFiction)
+        {
+            CollectionTitleText.Text = "Fiction";
+            CollectionSubtitleText.Text = $"{books.Count} book{(books.Count == 1 ? "" : "s")}";
+        }
+        else if (isNonfiction)
+        {
+            CollectionTitleText.Text = "Nonfiction";
+            CollectionSubtitleText.Text = $"{books.Count} book{(books.Count == 1 ? "" : "s")}";
+        }
         else if (isUncataloged)
         {
             CollectionTitleText.Text = "Uncataloged";
-            CollectionSubtitleText.Text = $"{books.Count} book{(books.Count == 1 ? "" : "s")} without a Dewey Decimal call number";
+            CollectionSubtitleText.Text = $"{books.Count} nonfiction book{(books.Count == 1 ? "" : "s")} without a Dewey Decimal call number";
         }
         else if (isDewey)
         {
@@ -3031,8 +3080,19 @@ public partial class MainWindow : Window
             CollectionSubtitleText.Text = $"{books.Count} book{(books.Count == 1 ? "" : "s")}";
         }
 
+        if (isNonfiction && string.IsNullOrEmpty(q))
+        {
+            var deweyEntries = BuildNonfictionDeweyStackEntries();
+            CollectionBooksGrid.Header = deweyEntries.Count > 0 ? BuildDeweyStacksHeader(deweyEntries) : null;
+        }
+        else
+        {
+            CollectionBooksGrid.Header = null;
+        }
+
         if (books.Count == 0)
         {
+            CollectionBooksGrid.Clear();
             CollectionEmptyHost.Content = new Border
             {
                 Width = 380,
@@ -3051,7 +3111,13 @@ public partial class MainWindow : Window
                         {
                             Text = !string.IsNullOrEmpty(q)
                                 ? "No books match your search"
-                                : isQueue ? "Transfer Queue is empty" : "No books in this stack",
+                                : isQueue
+                                    ? "Transfer Queue is empty"
+                                    : isFiction
+                                        ? "No fiction books yet"
+                                        : isNonfiction
+                                            ? "No nonfiction books yet"
+                                            : "No books in this stack",
                             FontSize = 15.5,
                             FontWeight = FontWeight.Bold,
                             Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA"),
@@ -3061,9 +3127,13 @@ public partial class MainWindow : Window
                         {
                             Text = isQueue
                                 ? "Drag any book cover onto Transfer Queue in the sidebar — or click Queue for Picco inside a book."
-                                : isDewey
-                                    ? "Drag any book cover onto this Dewey stack in the sidebar — or set its Call # inside a book."
-                                    : "Drag any book cover onto this stack in the sidebar — or toggle it inside a book.",
+                                : isFiction
+                                    ? "Drag any book cover onto Fiction in the sidebar — or set its Category inside a book."
+                                    : isNonfiction
+                                        ? "Drag any book cover onto Nonfiction in the sidebar — or set its Category inside a book."
+                                        : isDewey
+                                            ? "Set a book's Dewey Call # inside a book to shelve it here."
+                                            : "Drag any book cover onto this stack in the sidebar — or toggle it inside a book.",
                             FontSize = 12,
                             Foreground = ResBrush("TextMutedBrush", "#A1A1AA"),
                             TextAlignment = TextAlignment.Center,
@@ -3079,67 +3149,73 @@ public partial class MainWindow : Window
         CollectionEmptyHost.IsVisible = false;
         CollectionEmptyHost.Content = null;
 
-        foreach (PiccoBookEntry book in books)
-        {
-            var card = BuildBookCard(book);
-            var panel = new Panel { Children = { card } };
+        CollectionBooksGrid.SetItems(
+            books,
+            book => BuildCollectionBookCard(book, isQueue, isCustom, isDewey || isNonfiction, col),
+            resetScroll: resetScroll
+        );
+    }
 
-            if (isQueue || isCustom)
+    private Control BuildCollectionBookCard(PiccoBookEntry book, bool isQueue, bool isCustom, bool showDeweyBadge, BookCollection? col)
+    {
+        var card = BuildBookCard(book, forVirtualizedGrid: true);
+        var panel = new Panel { Children = { card } };
+
+        if (isQueue || isCustom)
+        {
+            var remBtn = new Button
             {
-                var remBtn = new Button
+                Classes = { "dangerPillBtn" },
+                Content = "✕",
+                Width = 24,
+                Height = 24,
+                MinHeight = 24,
+                MinWidth = 24,
+                Padding = new Thickness(0),
+                FontSize = 10.5,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 6, 6, 0)
+            };
+            ToolTip.SetTip(remBtn, isQueue ? "Remove from Transfer Queue" : $"Remove from {col!.Name}");
+            string fn = book.Filename;
+            remBtn.Click += (_, _) =>
+            {
+                if (isQueue) _library.SetBookQueued(_libraryRoot, _catalog, fn, false);
+                else _library.RemoveBookFromCollection(_libraryRoot, _catalog, col!.Id, fn);
+                RenderAllInMemoryViews();
+            };
+            panel.Children.Add(remBtn);
+        }
+        else if (showDeweyBadge)
+        {
+            string code = _library.GetBookMeta(_catalog, book.Filename).DeweyCode;
+            if (!string.IsNullOrEmpty(code))
+            {
+                panel.Children.Add(new Border
                 {
-                    Classes = { "dangerPillBtn" },
-                    Content = "✕",
-                    Width = 24,
-                    Height = 24,
-                    MinHeight = 24,
-                    MinWidth = 24,
-                    Padding = new Thickness(0),
-                    FontSize = 10.5,
+                    Background = Brush("#CC0B0D12"),
+                    BorderBrush = ResBrush("AccentBrush", "#10B981"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(6, 2),
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, 6, 20, 0)
-                };
-                ToolTip.SetTip(remBtn, isQueue ? "Remove from Transfer Queue" : $"Remove from {col!.Name}");
-                string fn = book.Filename;
-                remBtn.Click += (_, _) =>
-                {
-                    if (isQueue) _library.SetBookQueued(_libraryRoot, _catalog, fn, false);
-                    else _library.RemoveBookFromCollection(_libraryRoot, _catalog, col!.Id, fn);
-                    RenderAllInMemoryViews();
-                };
-                panel.Children.Add(remBtn);
-            }
-            else if (isDewey)
-            {
-                string code = _library.GetBookMeta(_catalog, book.Filename).DeweyCode;
-                if (!string.IsNullOrEmpty(code))
-                {
-                    panel.Children.Add(new Border
+                    Margin = new Thickness(0, 7, 7, 0),
+                    IsHitTestVisible = false,
+                    Child = new TextBlock
                     {
-                        Background = Brush("#CC0B0D12"),
-                        BorderBrush = ResBrush("AccentBrush", "#10B981"),
-                        BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(5),
-                        Padding = new Thickness(6, 2),
-                        HorizontalAlignment = HorizontalAlignment.Right,
-                        VerticalAlignment = VerticalAlignment.Top,
-                        Margin = new Thickness(0, 7, 21, 0),
-                        IsHitTestVisible = false,
-                        Child = new TextBlock
-                        {
-                            Text = code,
-                            FontFamily = new FontFamily("Consolas, monospace"),
-                            FontSize = 9.5,
-                            FontWeight = FontWeight.Bold,
-                            Foreground = Brush("#FAFAFA")
-                        }
-                    });
-                }
+                        Text = code,
+                        FontFamily = new FontFamily("Consolas, monospace"),
+                        FontSize = 9.5,
+                        FontWeight = FontWeight.Bold,
+                        Foreground = Brush("#FAFAFA")
+                    }
+                });
             }
-
-            CollectionBooksWrapPanel.Children.Add(panel);
         }
+
+        return panel;
     }
 
     private (string Isbn, List<string>? Subjects) TryReadLocalEpubSignals(string filename)
@@ -3654,6 +3730,10 @@ public partial class MainWindow : Window
             if (_currentView == "artdetail")
             {
                 SwitchView("sleep");
+            }
+            else if (_currentView == "finished")
+            {
+                SwitchView("device");
             }
             else if (_currentView == "detail")
             {
@@ -4742,11 +4822,12 @@ public partial class MainWindow : Window
     // --- Library Art Collection (.opg) ---
     private void RenderWallpapers()
     {
-        WallpapersWrapPanel.Children.Clear();
+        if (WallpapersGrid is null) return;
         string q = (SearchBox?.Text ?? "").Trim();
 
         if (_wallpapers.Count == 0 && string.IsNullOrEmpty(q))
         {
+            WallpapersGrid.Clear();
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
             var openStudioBtn = new Button { Classes = { "primaryPillBtn" }, Content = "Open Art Studio" };
             openStudioBtn.Click += OnOpenArtStudioSleepClicked;
@@ -4790,6 +4871,7 @@ public partial class MainWindow : Window
         var list = filtered.ToList();
         if (list.Count == 0)
         {
+            WallpapersGrid.Clear();
             LibImagesEmptyHost.Content = new TextBlock
             {
                 Text = "No images match your search.",
@@ -4804,13 +4886,10 @@ public partial class MainWindow : Window
         LibImagesEmptyHost.IsVisible = false;
         LibImagesEmptyHost.Content = null;
 
-        foreach (PiccoWallpaperEntry w in list)
-        {
-            WallpapersWrapPanel.Children.Add(BuildArtCard(w));
-        }
+        WallpapersGrid.SetItems(list, w => BuildArtCard(w, forVirtualizedGrid: true));
     }
 
-    private Control BuildArtCard(PiccoWallpaperEntry w)
+    private Control BuildArtCard(PiccoWallpaperEntry w, bool forVirtualizedGrid = false)
     {
         DeviceSyncItem? sync = IsDeviceConnected ? FindSyncItem(SyncItemKind.Wallpaper, w.Filename) : null;
         bool isActive = (sync?.IsActiveSleep ?? false) || (sync?.IsActiveReaderSleep ?? false);
@@ -4823,15 +4902,12 @@ public partial class MainWindow : Window
             ClipToBounds = true
         };
 
-        if (_wallpaperPngs.TryGetValue(w.Filename, out byte[]? png))
+        Bitmap? av = GetCachedWallpaperBitmap(w.Filename);
+        if (av is not null)
         {
-            Bitmap? av = PngBytesToBitmap(png);
-            if (av is not null)
-            {
-                var img = new Image { Source = av, Stretch = Stretch.UniformToFill };
-                RenderOptions.SetBitmapInterpolationMode(img, BitmapInterpolationMode.HighQuality);
-                artHost.Children.Add(img);
-            }
+            var img = new Image { Source = av, Stretch = Stretch.UniformToFill };
+            RenderOptions.SetBitmapInterpolationMode(img, BitmapInterpolationMode.HighQuality);
+            artHost.Children.Add(img);
         }
         else
         {
@@ -4870,7 +4946,8 @@ public partial class MainWindow : Window
         {
             Classes = { "gameCoverCardBtn" },
             Width = 156,
-            Margin = new Thickness(0, 0, 14, 16),
+            Height = forVirtualizedGrid ? 260 : double.NaN,
+            Margin = forVirtualizedGrid ? new Thickness(0) : new Thickness(0, 0, 14, 16),
             Content = surface
         };
         btn.Click += (_, _) => OpenArtDetail(w);
@@ -6448,40 +6525,55 @@ public partial class MainWindow : Window
         }
     }
 
-    // --- Books Finished Modal (Latest Order) ---
+    // --- Books Finished Workspace (Latest Order, opened from Device KPI card) ---
 
     private void OnOpenFinishedBooksModalClicked(object? sender, RoutedEventArgs e)
     {
-        RenderFinishedBooksModal();
-        FinishedBooksOverlay.IsVisible = true;
+        SwitchView("finished");
     }
 
-    private void OnCloseFinishedBooksModalClicked(object? sender, RoutedEventArgs e) => FinishedBooksOverlay.IsVisible = false;
-    private void OnCloseFinishedBooksModalBackdrop(object? sender, PointerPressedEventArgs e) => FinishedBooksOverlay.IsVisible = false;
-
-    private void RenderFinishedBooksModal()
+    private void RenderFinishedBooksView()
     {
         FinishedBooksListPanel.Children.Clear();
 
+        if (TopbarFinishedCountText is not null)
+        {
+            TopbarFinishedCountText.Text = _finishedBooks.Count == 0
+                ? ""
+                : _finishedBooks.Count == 1 ? "1 book" : $"{_finishedBooks.Count} books";
+        }
+
         if (_finishedBooks.Count == 0)
         {
-            FinishedBooksListPanel.Children.Add(new Border
+            if (FinishedBooksEmptyHost is not null)
             {
-                Background = ResBrush("PanelInnerBrush", "#121216"),
-                BorderBrush = ResBrush("PanelRowBorderBrush", "#1C202B"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(18, 16),
-                Child = new TextBlock
+                FinishedBooksEmptyHost.Content = new Border
                 {
-                    Text = "No finished books yet.",
-                    FontSize = 12,
-                    Foreground = ResBrush("TextMutedBrush", "#A1A1AA"),
-                    TextAlignment = TextAlignment.Center,
-                    TextWrapping = TextWrapping.Wrap
-                }
-            });
+                    Width = 360,
+                    Background = ResBrush("BgCardBrush", "#18181B"),
+                    BorderBrush = ResBrush("BorderBrushToken", "#2A2F3E"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(12),
+                    Padding = new Thickness(24, 22),
+                    Child = new TextBlock
+                    {
+                        Text = "No finished books yet.",
+                        FontSize = 14,
+                        FontWeight = FontWeight.SemiBold,
+                        Foreground = ResBrush("TextMutedBrush", "#A1A1AA"),
+                        TextAlignment = TextAlignment.Center,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    }
+                };
+                FinishedBooksEmptyHost.IsVisible = true;
+            }
             return;
+        }
+
+        if (FinishedBooksEmptyHost is not null)
+        {
+            FinishedBooksEmptyHost.IsVisible = false;
+            FinishedBooksEmptyHost.Content = null;
         }
 
         foreach (FinishedBookRecord rec in _finishedBooks.OrderByDescending(r => r.FinishedUtc))
@@ -6493,18 +6585,18 @@ public partial class MainWindow : Window
 
             var badge = new Border
             {
-                Width = 28,
-                Height = 28,
-                CornerRadius = new CornerRadius(14),
+                Width = 32,
+                Height = 32,
+                CornerRadius = new CornerRadius(16),
                 Background = Brush("#0B291E"),
                 BorderBrush = Brush("#10B981"),
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(1.2),
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 12, 0),
+                Margin = new Thickness(0, 0, 14, 0),
                 Child = new TextBlock
                 {
                     Text = "✓",
-                    FontSize = 13,
+                    FontSize = 14,
                     FontWeight = FontWeight.Bold,
                     Foreground = Brush("#6EE7B7"),
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -6514,12 +6606,12 @@ public partial class MainWindow : Window
 
             var info = new StackPanel
             {
-                Spacing = 2,
+                Spacing = 3,
                 VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
-                    new TextBlock { Text = rec.Title, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA"), TextTrimming = TextTrimming.CharacterEllipsis },
-                    new TextBlock { Text = meta, FontSize = 11, Foreground = ResBrush("TextMutedBrush", "#A1A1AA"), TextTrimming = TextTrimming.CharacterEllipsis }
+                    new TextBlock { Text = rec.Title, FontSize = 14, FontWeight = FontWeight.SemiBold, Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA"), TextTrimming = TextTrimming.CharacterEllipsis },
+                    new TextBlock { Text = meta, FontSize = 11.5, Foreground = ResBrush("TextMutedBrush", "#A1A1AA"), TextTrimming = TextTrimming.CharacterEllipsis }
                 }
             };
 
@@ -6527,18 +6619,18 @@ public partial class MainWindow : Window
             {
                 Classes = { "chromeBtn" },
                 Content = "✕",
-                Width = 26,
-                Height = 26,
+                Width = 28,
+                Height = 28,
                 Padding = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8, 0, 0, 0)
+                Margin = new Thickness(10, 0, 0, 0)
             };
             ToolTip.SetTip(delBtn, "Remove from finished list");
             string delKey = rec.Key;
             delBtn.Click += (_, _) =>
             {
                 _finishedBooks = _library.RemoveFinishedBook(_libraryRoot, delKey);
-                RenderFinishedBooksModal();
+                RenderFinishedBooksView();
                 RenderDeviceHome();
             };
 
@@ -6552,11 +6644,11 @@ public partial class MainWindow : Window
 
             FinishedBooksListPanel.Children.Add(new Border
             {
-                Background = ResBrush("PanelInnerBrush", "#121216"),
-                BorderBrush = ResBrush("PanelRowBorderBrush", "#1C202B"),
+                Background = ResBrush("BgCardBrush", "#18181B"),
+                BorderBrush = ResBrush("BorderBrushToken", "#2A2F3E"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12, 9),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14, 12),
                 Child = row
             });
         }

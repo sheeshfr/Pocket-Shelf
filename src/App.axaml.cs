@@ -53,7 +53,9 @@ public partial class App : Application
                             string outPath = Path.GetFullPath(RenderPngPathArg!);
                             Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
                             win.UpdateLayout();
-                            using var rtb = new RenderTargetBitmap(new PixelSize(rw, 740), new Vector(96, 96));
+                            int capW = win.Bounds.Width > 100 ? (int)Math.Round(win.Bounds.Width) : rw;
+                            int capH = win.Bounds.Height > 100 ? (int)Math.Round(win.Bounds.Height) : 740;
+                            using var rtb = new RenderTargetBitmap(new PixelSize(capW, capH), new Vector(96, 96));
                             rtb.Render(win);
                             rtb.Save(outPath);
                         }

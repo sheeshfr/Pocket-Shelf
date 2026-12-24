@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:PocketShelf.Controls"
         x:Class="PocketShelf.MainWindow"
         Title="Pocket Stacks"
         Icon="avares://PocketShelf/Assets/pocketshelf.ico"
@@ -270,6 +271,15 @@
                   <Button Grid.Column="1" Classes="dangerPillBtn" MinHeight="30" Height="30" Padding="12,4" Content="Delete" Click="OnArtDetailDeleteClicked" />
                 </Grid>
 
+                <Grid x:Name="TopbarFinishedBooksBar"
+                      ColumnDefinitions="*,Auto"
+                      HorizontalAlignment="Stretch"
+                      IsVisible="False"
+                      VerticalAlignment="Center">
+                  <TextBlock Grid.Column="0" Text="Books Finished" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="2,0,12,0" />
+                  <TextBlock x:Name="TopbarFinishedCountText" Grid.Column="1" Text="" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                </Grid>
+
                 <StackPanel x:Name="TopbarArtStudioBar" Orientation="Horizontal" HorizontalAlignment="Center" IsVisible="False" VerticalAlignment="Center" Spacing="6">
                   <Button x:Name="ArtModeCoverBtn" Classes="filterBtn active" Tag="cover" Content="Book Cover · 480×720" Click="OnArtStudioModeClicked" />
                   <Button x:Name="ArtModeSleepBtn" Classes="filterBtn" Tag="sleep" Content="Sleep Image · 480×800" Click="OnArtStudioModeClicked" />
@@ -318,32 +328,43 @@
 
             <!-- VIEW 1: STACKS (Home Overview / All Books / Images) -->
             <Panel x:Name="LibraryView">
-              <!-- Library Sub-Panel 0: Home (Stacks Rows + Recently Added + Images) -->
-              <Grid x:Name="LibHomePanel" Background="Transparent" DragDrop.AllowDrop="True">
-                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel x:Name="LibHomeShelvesPanel" Spacing="24" Margin="20,14,20,28" />
-                  </ScrollViewer>
+              <!-- Library Sub-Panel 0: Stacks Home (15 Latest Books Grid) -->
+              <Grid x:Name="LibHomePanel" RowDefinitions="Auto,*" Background="Transparent" DragDrop.AllowDrop="True">
+                  <Grid x:Name="LibHomeHeaderRow" Grid.Row="0" ColumnDefinitions="*,Auto" Margin="20,14,20,4">
+                    <TextBlock Grid.Column="0" Text="Recently Added" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                    <Button x:Name="LibHomeSeeAllBtn" Grid.Column="1" Classes="chromeBtn" Content="See all →" FontSize="12" Foreground="{DynamicResource AccentBrush}" Padding="8,2" IsVisible="False" Click="OnLibHomeSeeAllClicked" />
+                  </Grid>
 
-                  <ContentControl x:Name="LibHomeEmptyHost"
-                                  IsVisible="False"
-                                  HorizontalAlignment="Center"
-                                  VerticalAlignment="Center"
-                                  Margin="0,0,0,24" />
+                  <Panel Grid.Row="1">
+                    <controls:VirtualizedCardGrid x:Name="LibHomeBooksGrid"
+                                                  CardWidth="170"
+                                                  CardHeight="255"
+                                                  GapX="14"
+                                                  GapY="16"
+                                                  OverscanRows="2"
+                                                  GridPadding="20,10,20,24" />
 
-                  <Border x:Name="LibHomeDropOverlay"
-                          IsVisible="False"
-                          IsHitTestVisible="False"
-                          Background="{DynamicResource ModalBackdropBrush}"
-                          BorderBrush="{DynamicResource AccentBrush}"
-                          BorderThickness="2"
-                          CornerRadius="12"
-                          Margin="20,16,20,16">
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
-                      <PathIcon Width="32" Height="32" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" Data="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z" />
-                      <TextBlock Text="Drop books to import into Library" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" />
-                      <TextBlock Text="Supports EPUB, MD, TXT, RTF, and OPUB (uses your default import settings)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
-                    </StackPanel>
-                  </Border>
+                    <ContentControl x:Name="LibHomeEmptyHost"
+                                    IsVisible="False"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,0,24" />
+
+                    <Border x:Name="LibHomeDropOverlay"
+                            IsVisible="False"
+                            IsHitTestVisible="False"
+                            Background="{DynamicResource ModalBackdropBrush}"
+                            BorderBrush="{DynamicResource AccentBrush}"
+                            BorderThickness="2"
+                            CornerRadius="12"
+                            Margin="20,10,20,16">
+                      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                        <PathIcon Width="32" Height="32" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" Data="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z" />
+                        <TextBlock Text="Drop books to import into Library" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Text="Supports EPUB, MD, TXT, RTF, and OPUB (uses your default import settings)" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                      </StackPanel>
+                    </Border>
+                  </Panel>
                 </Grid>
 
                 <!-- Library Sub-Panel 1: Books -->
@@ -363,9 +384,13 @@
                   </Grid>
 
                   <Panel Grid.Row="1">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                      <WrapPanel x:Name="BooksWrapPanel" Orientation="Horizontal" Margin="0,2,0,22" />
-                    </ScrollViewer>
+                    <controls:VirtualizedCardGrid x:Name="BooksGrid"
+                                                  CardWidth="170"
+                                                  CardHeight="255"
+                                                  GapX="14"
+                                                  GapY="16"
+                                                  OverscanRows="2"
+                                                  GridPadding="0,2,14,22" />
 
                     <ContentControl x:Name="LibBooksEmptyHost"
                                     IsVisible="False"
@@ -397,9 +422,13 @@
                     <Button Grid.Column="1" Classes="secondaryPillBtn" MinHeight="28" Height="28" Padding="11,2" FontSize="11.5" Content="Create in Art Studio" Click="OnOpenArtStudioSleepClicked" />
                   </Grid>
                   <Panel Grid.Row="1">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                      <WrapPanel x:Name="WallpapersWrapPanel" Orientation="Horizontal" Margin="20,10,6,24" />
-                    </ScrollViewer>
+                    <controls:VirtualizedCardGrid x:Name="WallpapersGrid"
+                                                  CardWidth="156"
+                                                  CardHeight="260"
+                                                  GapX="14"
+                                                  GapY="16"
+                                                  OverscanRows="2"
+                                                  GridPadding="20,10,20,24" />
                     <ContentControl x:Name="LibImagesEmptyHost"
                                     IsVisible="False"
                                     HorizontalAlignment="Center"
@@ -425,9 +454,14 @@
                 </StackPanel>
               </Grid>
               <Panel Grid.Row="1">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="20,8,6,0">
-                  <WrapPanel x:Name="CollectionBooksWrapPanel" Orientation="Horizontal" Margin="0,2,0,22" />
-                </ScrollViewer>
+                <controls:VirtualizedCardGrid x:Name="CollectionBooksGrid"
+                                              CardWidth="170"
+                                              CardHeight="255"
+                                              GapX="14"
+                                              GapY="16"
+                                              OverscanRows="2"
+                                              HeaderSpacing="18"
+                                              GridPadding="20,8,20,24" />
                 <ContentControl x:Name="CollectionEmptyHost"
                                 IsVisible="False"
                                 HorizontalAlignment="Center"
@@ -675,6 +709,18 @@
                 </Panel>
               </Border>
             </Grid>
+
+            <!-- VIEW 3B: BOOKS FINISHED WORKSPACE (hidden from sidebar, opened from Device KPI card) -->
+            <Panel x:Name="FinishedBooksView" IsVisible="False">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="FinishedBooksListPanel" MaxWidth="740" HorizontalAlignment="Stretch" Spacing="10" Margin="24,20,24,28" />
+              </ScrollViewer>
+              <ContentControl x:Name="FinishedBooksEmptyHost"
+                              IsVisible="False"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Margin="0,0,0,24" />
+            </Panel>
 
             <!-- VIEW 4: ART STUDIO (Book Covers 480×720 & Sleep Art 480×800 .opg) -->
             <ScrollViewer x:Name="ArtStudioView" IsVisible="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -1313,22 +1359,6 @@
               <Button x:Name="CollectionPromptSaveBtn" Grid.Column="3" Classes="primaryPillBtn" Content="Create" Click="OnSaveCollectionPromptClicked" />
             </Grid>
           </StackPanel>
-        </Border>
-      </Panel>
-
-      <!-- OVERLAY 4: BOOKS FINISHED MODAL -->
-      <Panel x:Name="FinishedBooksOverlay" IsVisible="False">
-        <Border Background="{DynamicResource ModalBackdropBrush}" PointerPressed="OnCloseFinishedBooksModalBackdrop" />
-        <Border Width="500" MaxHeight="560" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="12" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">
-          <Grid RowDefinitions="Auto,*">
-            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,14">
-              <TextBlock Grid.Column="0" Text="Books Finished" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-              <Button Grid.Column="1" Classes="secondaryPillBtn" Content="Close" VerticalAlignment="Center" Click="OnCloseFinishedBooksModalClicked" />
-            </Grid>
-            <ScrollViewer Grid.Row="1" MaxHeight="420" VerticalScrollBarVisibility="Auto">
-              <StackPanel x:Name="FinishedBooksListPanel" Spacing="8" />
-            </ScrollViewer>
-          </Grid>
         </Border>
       </Panel>
 

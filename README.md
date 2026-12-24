@@ -12,11 +12,13 @@
 
 ## Features
 
-- **Dewey Decimal Stacks (`000–900`) & Custom Stacks**: Automatically organizes your library into populated Dewey Decimal classes (powered by Open Library DDC + subject fallback), with custom user stacks and instant in-app drag-and-drop re-shelving.
-- **Selective Transfer Queue & Safe Sync**: Drag book covers onto the sidebar **Transfer Queue** (with a spring-loaded cover preview) to earmark exactly what goes onto your Picco, then sync with a simple checkbox prompt that pre-checks only 100% finished books and backs up progress + device-only books automatically.
-- **Native `.opub` Conversion with Weighted Progress**: Compiles **EPUB**, **Markdown**, **Plain Text**, and **Rich Text** straight into native BOOX Picco `.opub` FlatBuffer books with character-weighted progress slots (so tiny front-matter pages don't skip you to 9%) and bidirectional progress carry-over.
-- **Art Studio & Dual Sleep Screens**: Build monochrome E-Ink `480×720` book covers or `480×800` `.opg` sleep screens (Smart E-Ink Grayscale, Smooth Grayscale, Crisp Line Art, 1-Bit Atkinson Dither, double hairline frame, optional title/author banner) and assign **Menu Sleep** (replaces BOOX ads), **Book Sleep** (replaces cactuses), and **Power-Off** screens independently.
-- **Offline-First Library & Live USB Detection**: Works fully offline with drag-and-drop file import, online cover search (**Open Library** / **Apple Books**), a persistent **Books Finished** log (`≥ 98%`), and safe 2-second USB polling.
+- **Stacks Home, Fiction/Nonfiction & Dewey Decimal Stacks (`000–900`)**: 15-latest **Stacks** home grid, dedicated **Fiction** and **Nonfiction** sidebar subtabs (with Nonfiction organized into `000–900` Dewey Decimal stacks and `800 Literature` separated from Fiction), online DDC + subject auto-classification, custom stacks, and in-app drag-and-drop re-shelving.
+- **Viewport Virtualization & Lazy Cover Decoding**: Custom `VirtualizedCardGrid` renders only on-screen cards plus an overscan buffer and decodes cover/image bitmaps on demand so large libraries stay instant.
+- **Selective Transfer Queue & Safe Sync**: Drag covers onto the sidebar **Transfer Queue** (with spring-loaded cover preview), auto-sync modified books and images, use a collapsible **Remove books** dropdown that pre-checks only 100% finished books, and run automatic device **Auto-Hygiene** (`summary.json` cleanup + `library.dirty` refresh).
+- **Visual Reader Studio & Offline Settings Queueing**: Live `480×800` E-Ink bezel preview with real `.ttf` font rendering, 5 one-click reading profiles, and offline settings queueing that applies automatically on next sync.
+- **Reading State & Streak Vault + Books Finished View**: Auto-backs up reading stats, daily streaks, and per-book progress to `library/vault/`, adds one-click Finish/Reset on Book Detail, and tracks completed books (`≥ 98%`) in a dedicated **Books Finished** view.
+- **Native `.opub` Conversion & Batch Import CLI**: Compiles **EPUB**, **Markdown**, **Plain Text**, and **RTF** into native BOOX Picco `.opub` FlatBuffer books with character-weighted progress slots, bidirectional progress carry-over, and `--import-dir` batch import with online metadata/cover lookup.
+- **Dedicated Images Tab & Art Studio**: Top-level **Images** library and monochrome E-Ink studio for `480×720` covers and `480×800` `.opg` sleep images (Smart E-Ink Grayscale, Smooth Grayscale, Crisp Line Art, 1-Bit Atkinson Dither, non-destructive master originals, and byte-exact `.opg` sync diffing).
 - **Bundled E-Ink Fonts & Auto-Sync**: Ships with 7 free static TrueType fonts (**OpenDyslexic 3**, **Atkinson Hyperlegible**, **Literata**, **Charis SIL**, **EB Garamond**, **IBM Plex Serif**, and **Lexend**) plus custom/system font import — automatically rolled out during Device Sync.
 - **14 Curated Palettes & Auto-Updater**: Includes Cedar's 14 light/dark 60/30/10 themes in **Settings → Appearance & Theme** and one-click SHA-256 verified updates from GitHub Releases (`sheeshfr/Pocket-Stacks`).
 
@@ -58,6 +60,7 @@ dotnet publish src/PocketShelf.csproj -c Release -r linux-x64 --self-contained f
 ./launch_linux.sh --self-test
 
 # CLI helpers
+app\PocketShelf.exe --import-dir "path/to/epubs"
 app\PocketShelf.exe --convert-opub "path/to/book.epub" "path/to/book.opub" [--justify] [--strip-toc]
 app\PocketShelf.exe --reindex-progress "path/to/book.opub"
 

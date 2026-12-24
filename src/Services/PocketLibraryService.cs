@@ -85,7 +85,7 @@ public static class DeweyDecimalCatalog
         new DeweyClassInfo("500", "Science & Nature", "Science & Mathematics"),
         new DeweyClassInfo("600", "Technology", "Technology & Applied Sciences"),
         new DeweyClassInfo("700", "Arts & Recreation", "Arts & Recreation"),
-        new DeweyClassInfo("800", "Literature & Fiction", "Literature & Fiction"),
+        new DeweyClassInfo("800", "Literature", "Literature, Poetry & Essays"),
         new DeweyClassInfo("900", "History & Bio", "History, Geography & Biography"),
     };
 
@@ -1658,6 +1658,15 @@ public sealed class PocketLibraryService
 
     public string GetBookDeweyClass(LibraryCatalogData catalog, string filename)
         => DeweyDecimalCatalog.GetClassCode(GetBookMeta(catalog, filename).DeweyCode);
+
+    public bool IsBookFiction(LibraryCatalogData catalog, string filename)
+        => string.Equals(GetBookMeta(catalog, filename).Category, "Fiction", StringComparison.OrdinalIgnoreCase);
+
+    public void SetBookCategory(string libraryRoot, LibraryCatalogData catalog, string filename, string category)
+    {
+        BookMetaRecord cur = GetBookMeta(catalog, filename);
+        SetBookMeta(libraryRoot, catalog, filename, category, cur.Genres ?? new List<string>(), null);
+    }
 
     public void SetBookMeta(string libraryRoot, LibraryCatalogData catalog, string filename, string category, IEnumerable<string> genres, string? deweyCode = null)
     {
