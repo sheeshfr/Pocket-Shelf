@@ -23,7 +23,7 @@ cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Pocket Shelf
+Name=Pocket Stacks
 GenericName=BOOX Picco Library Manager
 Comment=Manage your BOOX Picco E-Ink library, covers, fonts, and sleep screens
 Exec="$DIR/launch_pocketshelf.sh"
@@ -38,8 +38,9 @@ EOF
 chmod +x "$DESKTOP_FILE"
 
 if [ -d "$HOME/Desktop" ]; then
-  cp -f "$DESKTOP_FILE" "$HOME/Desktop/Pocket Shelf.desktop"
-  chmod +x "$HOME/Desktop/Pocket Shelf.desktop"
+  rm -f "$HOME/Desktop/Pocket Shelf.desktop"
+  cp -f "$DESKTOP_FILE" "$HOME/Desktop/Pocket Stacks.desktop"
+  chmod +x "$HOME/Desktop/Pocket Stacks.desktop"
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -49,12 +50,12 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor" >/dev/null 2>&1 || true
 fi
 
-echo "Pocket Shelf installed at: $DIR"
+echo "Pocket Stacks installed at: $DIR"
 echo "Desktop entry registered: $DESKTOP_FILE"
 
 if [ "${1:-}" = "--launch" ]; then
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send "Pocket Shelf Installed" "Added to your applications menu and launching now." >/dev/null 2>&1 || true
+    notify-send "Pocket Stacks Installed" "Added to your applications menu and launching now." >/dev/null 2>&1 || true
   fi
   nohup "$DIR/launch_pocketshelf.sh" >/dev/null 2>&1 &
 fi

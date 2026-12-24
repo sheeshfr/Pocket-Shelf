@@ -54,6 +54,9 @@ public partial class MainWindow : Window
     private const string UncatalogedCollectionId = "dewey:uncataloged";
 
     private LibraryCatalogData _catalog = new();
+    private PocketLibraryService.CachedDeviceSettingsData _deviceSettingsCache = new();
+    private bool _suppressReaderStudioEvents;
+    private readonly Dictionary<string, SKTypeface> _readerPreviewTypefaces = new(StringComparer.OrdinalIgnoreCase);
     private string? _activeCollectionId;
     private string _libCategoryFilter = "all";
     private string _libGenreFilter = "";
@@ -75,6 +78,7 @@ public partial class MainWindow : Window
     private readonly List<(Control Target, string TargetId, string DisplayName)> _sidebarDropTargets = new();
     private int _queuePreviewHideGen;
     private bool _isConfirmingQueueDrop;
+    private bool _syncRemoveDropdownOpen;
     private readonly List<(string Filename, CheckBox Box, bool IsDeviceOnly)> _syncRemoveChecks = new();
     private PiccoBookEntry? _activeBook;
     private PiccoWallpaperEntry? _activeWallpaper;
@@ -86,8 +90,6 @@ public partial class MainWindow : Window
     private string _returnDeviceTab = "home";
     private string _sortMode = "title";
     private bool _sortAsc = true;
-    private string _devSortMode = "title";
-    private bool _devSortAsc = true;
     private bool _userCollapsedSidebar;
     private bool _autoCollapsedSidebar;
     private bool IsSidebarCollapsed => _userCollapsedSidebar || _autoCollapsedSidebar;
@@ -165,7 +167,6 @@ public partial class MainWindow : Window
         _lastRecordedNav = CaptureNavState();
         UpdateBackButtonState();
         UpdateSortButtonVisuals();
-        UpdateDevSortButtonVisuals();
 
         if (AppUpdateVersionText is not null)
             AppUpdateVersionText.Text = $"Installed version: {AppVersionInfo.FormatDisplay(_buildInfo.Version)}";
@@ -417,7 +418,6 @@ public partial class MainWindow : Window
             ActiveThemeBadgeText.Text = $"{pal.Name} · {(pal.IsLight ? "Light" : "Dark")}";
 
         UpdateSidebarBrandLogo(pal.IsLight);
-        UpdateHeroScrim(pal);
 
         foreach (var (btn, lbl, id) in _themeSwatchButtons)
         {
@@ -462,23 +462,6 @@ public partial class MainWindow : Window
             SidebarBrandIcon.Source = new Bitmap(s);
         }
         catch { }
-    }
-
-    private void UpdateHeroScrim(CedarThemePalette pal)
-    {
-        Color c30 = Color.Parse(pal.C30);
-        var artGrad = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-            GradientStops =
-            {
-                new GradientStop(Color.FromArgb(145, c30.R, c30.G, c30.B), 0.0),
-                new GradientStop(Color.FromArgb(238, c30.R, c30.G, c30.B), 0.7),
-                new GradientStop(Color.FromArgb(252, c30.R, c30.G, c30.B), 1.0),
-            }
-        };
-        if (ArtHeroScrimBorder is not null) ArtHeroScrimBorder.Background = artGrad;
     }
 
     private void OnSettingsTocClicked(object? sender, RoutedEventArgs e)
@@ -713,6 +696,7 @@ public partial class MainWindow : Window
         {
             _autoCollapsedSidebar = shouldAutoCollapse;
             ApplySidebarVisualState();
+            RenderLibraryHome();
         }
     }
 
@@ -822,31 +806,6 @@ public partial class MainWindow : Window
         CommitNavTransition();
     }
 
-    private void OnDeviceTabClicked(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: string tab }) return;
-        if (_currentView != "device")
-            SwitchView(tab == "books" ? "device-books" : tab == "images" ? "device-images" : "device-home");
-        else
-            SwitchDeviceTab(tab);
-    }
-
-    private void SwitchDeviceTab(string tab)
-    {
-        if (tab is not ("home" or "books" or "images")) tab = "home";
-        _currentDeviceTab = tab;
-        DevHomePanel.IsVisible = tab == "home";
-        bool inTransfer = tab is "books" or "images";
-        DevTransferPanel.IsVisible = inTransfer;
-        if (inTransfer)
-            RenderDeviceTransferView();
-        else
-            RenderDeviceHome();
-        UpdateTopbarToolbars();
-        UpdateSidebarSubNavVisuals();
-        CommitNavTransition();
-    }
-
     private void SwitchView(string viewTag)
     {
         bool scrollToFontsSettings = false;
@@ -935,13 +894,7 @@ public partial class MainWindow : Window
         }
         if (viewTag == "device")
         {
-            DevHomePanel.IsVisible = _currentDeviceTab == "home";
-            bool inTransfer = _currentDeviceTab is "books" or "images";
-            DevTransferPanel.IsVisible = inTransfer;
-            if (inTransfer)
-                RenderDeviceTransferView();
-            else
-                RenderDeviceHome();
+            RenderDeviceHome();
             UpdateTransferBar();
         }
         if (viewTag == "artstudio")
@@ -961,33 +914,27 @@ public partial class MainWindow : Window
 
     private void UpdateSidebarSubNavVisuals()
     {
-        bool inLib = _currentView is "library" or "detail" or "artdetail";
+        bool inImages = (_currentView == "library" && _currentLibraryTab == "sleep") || _currentView == "artdetail";
+        bool inStacks = (_currentView == "library" && _currentLibraryTab != "sleep") || _currentView == "detail";
         bool inCol = _currentView == "collection";
         bool inQueue = inCol && string.Equals(_activeCollectionId, QueueCollectionId, StringComparison.Ordinal);
         bool inDev = _currentView == "device";
         bool inStudio = _currentView == "artstudio";
         bool inSet = _currentView == "settings";
 
-        NavLibraryBtn.Classes.Set("active", inLib);
+        NavLibraryBtn.Classes.Set("active", inStacks);
+        if (NavImagesBtn is not null) NavImagesBtn.Classes.Set("active", inImages);
         NavDeviceBtn.Classes.Set("active", inDev);
         NavArtStudioBtn.Classes.Set("active", inStudio);
         NavSettingsBtn.Classes.Set("active", inSet);
         NavTransferQueueBtn.Classes.Set("active", inQueue);
 
-        MiniLibraryBtn.Classes.Set("active", inLib);
+        MiniLibraryBtn.Classes.Set("active", inStacks);
+        if (MiniImagesBtn is not null) MiniImagesBtn.Classes.Set("active", inImages);
         MiniDeviceBtn.Classes.Set("active", inDev);
         MiniArtStudioBtn.Classes.Set("active", inStudio);
         MiniSettingsBtn.Classes.Set("active", inSet);
         MiniTransferQueueBtn.Classes.Set("active", inQueue);
-
-        if (LibSegHomeBtn is not null) LibSegHomeBtn.Classes.Set("active", _currentLibraryTab == "home");
-        if (LibSegBooksBtn is not null) LibSegBooksBtn.Classes.Set("active", _currentLibraryTab == "books");
-        if (LibSegImagesBtn is not null) LibSegImagesBtn.Classes.Set("active", _currentLibraryTab == "sleep");
-
-        if (DevSegHomeBtn is not null) DevSegHomeBtn.Classes.Set("active", _currentDeviceTab == "home");
-        if (DevSegBooksBtn is not null) DevSegBooksBtn.Classes.Set("active", _currentDeviceTab == "books");
-        if (DevSegImagesBtn is not null) DevSegImagesBtn.Classes.Set("active", _currentDeviceTab == "images");
-        if (DevBooksSortStrip is not null) DevBooksSortStrip.IsVisible = _currentDeviceTab == "books";
 
         RenderSidebarCollections();
     }
@@ -997,6 +944,7 @@ public partial class MainWindow : Window
         if (TopbarLibraryBar is not null) TopbarLibraryBar.IsVisible = _currentView is "library" or "collection";
         if (TopbarDeviceBar is not null) TopbarDeviceBar.IsVisible = _currentView == "device" && IsDeviceConnected;
         TopbarBookDetailBar.IsVisible = _currentView == "detail";
+        if (TopbarArtDetailBar is not null) TopbarArtDetailBar.IsVisible = _currentView == "artdetail";
         TopbarArtStudioBar.IsVisible = _currentView == "artstudio";
         UpdateBackButtonState();
     }
@@ -1028,14 +976,15 @@ public partial class MainWindow : Window
 
         // Library controls stay enabled offline! Only Device-only controls disable.
         OpenImportBtn.IsEnabled = true;
-        SaveDeviceSettingsBtn.IsEnabled = false;
-        SaveDeviceSettingsTocBtn.IsEnabled = false;
+        SaveDeviceSettingsBtn.IsEnabled = true;
+        SaveDeviceSettingsTocBtn.IsEnabled = true;
         ArtPushAndActivateCheck.IsEnabled = false;
         ArtPushAndActivateCheck.IsChecked = false;
         ImpAlsoPushPiccoCheck.IsEnabled = false;
         ImpAlsoPushPiccoCheck.IsChecked = false;
 
         RecomputeAndRenderAll();
+        RenderDeviceSettings();
     }
 
     private sealed record FullLoadSnapshot(
@@ -1099,6 +1048,8 @@ public partial class MainWindow : Window
         {
             PiccoDevicePayload devPayload = _device.LoadAllDeviceData(candidate, ct);
             try { _library.SyncAllReadingProgressFromDevice(candidate, _libraryRoot, _device); } catch { }
+            try { _library.BackupReadingVaultFromDevice(candidate, _libraryRoot, _device); } catch { }
+            try { _library.UpdateLastKnownDeviceSettings(_libraryRoot, devPayload.Settings); } catch { }
             local = MergeDeviceProgressIntoLocal(local, devPayload);
             var fin = _library.SyncFinishedBooks(_libraryRoot, local.Books.Concat(devPayload.Books), candidate, _device);
             return new FullLoadSnapshot(drives, candidate, storage, totalBytes, freeBytes, true, local, devPayload, fin);
@@ -1250,6 +1201,7 @@ public partial class MainWindow : Window
         _archivedCaptures = local.ArchivedCaptures;
         _archivedCapturePngs = local.ArchivedCapturePngs;
         _catalog = _library.LoadCatalog(local.LibraryRoot);
+        _deviceSettingsCache = _library.LoadDeviceSettingsCache(local.LibraryRoot);
         RefreshGenreFilterCombo();
         UpdateCategoryFilterVisuals();
     }
@@ -1294,6 +1246,8 @@ public partial class MainWindow : Window
 
             if (_appCts.IsCancellationRequested || !string.Equals(root, _activeRoot, StringComparison.OrdinalIgnoreCase)) return;
             try { _library.SyncAllReadingProgressFromDevice(root, _libraryRoot, _device); } catch { }
+            try { _library.BackupReadingVaultFromDevice(root, _libraryRoot, _device); } catch { }
+            try { _deviceSettingsCache = _library.UpdateLastKnownDeviceSettings(_libraryRoot, payload.Settings); } catch { }
             _devicePayload = payload;
             _deviceTotalBytes = total;
             _deviceFreeBytes = free;
@@ -1314,6 +1268,7 @@ public partial class MainWindow : Window
         if (IsDeviceConnected && _localPayload is not null && _devicePayload is not null)
         {
             _syncRoster = _library.BuildSyncRoster(_libraryRoot, _localPayload, _activeRoot!, _devicePayload);
+            _library.UpdateKnownDeviceBooks(_libraryRoot, _catalog, _devicePayload.Books.Select(b => b.Filename));
         }
         else
         {
@@ -1353,7 +1308,6 @@ public partial class MainWindow : Window
         RenderWallpapers();
         RenderFonts();
         RenderDeviceHome();
-        RenderDeviceTransferView();
         UpdateTransferBar();
     }
 
@@ -1438,11 +1392,22 @@ public partial class MainWindow : Window
 
             int nonFontPushed = Math.Max(0, res.Pushed - Math.Min(res.Pushed, res.FontsSynced));
             int nonFontUpdated = Math.Max(0, res.Updated - Math.Max(0, res.FontsSynced - res.Pushed));
+            bool hadBookOps = ops.Any(o => o.Kind == SyncItemKind.Book);
+            DeviceHygieneResult? hygiene = null;
+            if (hadBookOps)
+            {
+                try
+                {
+                    hygiene = await Task.Run(() => _device.CleanDeviceHygiene(deviceRoot, invalidateLibraryIndex: true), _appCts.Token);
+                }
+                catch { }
+            }
             var parts = new List<string>();
             if (nonFontPushed + nonFontUpdated > 0) parts.Add($"synced {nonFontPushed + nonFontUpdated} item{(nonFontPushed + nonFontUpdated == 1 ? "" : "s")}");
             if (res.Pulled > 0) parts.Add($"saved {res.Pulled} to Library");
             if (res.Removed > 0) parts.Add($"removed {res.Removed} from Picco");
             if (res.FontsSynced > 0) parts.Add($"synced {res.FontsSynced} font{(res.FontsSynced == 1 ? "" : "s")} from Settings");
+            if (hygiene is { PrunedRecentCount: > 0 }) parts.Add($"cleaned {hygiene.PrunedRecentCount} stale recent");
             string summary = parts.Count > 0 ? $"Device synced ✓ ({string.Join(", ", parts)})" : "Device is up to date ✓";
             if (res.Errors.Count > 0) summary += $" · {res.Errors.Count} error(s)";
             ShowToast(summary);
@@ -1557,7 +1522,7 @@ public partial class MainWindow : Window
         if (LibHomeShelvesPanel is null || LibHomeEmptyHost is null) return;
         LibHomeShelvesPanel.Children.Clear();
 
-        if (_books.Count == 0 && _wallpapers.Count == 0)
+        if (_books.Count == 0)
         {
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
             var importBtn = new Button { Classes = { "primaryPillBtn" }, Content = "Import Book" };
@@ -1611,6 +1576,22 @@ public partial class MainWindow : Window
                 Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA"),
                 VerticalAlignment = VerticalAlignment.Center
             });
+            var actionsPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            int uncatCount = _books.Count(b => string.IsNullOrEmpty(_library.GetBookDeweyClass(_catalog, b.Filename)));
+            if (uncatCount > 0)
+            {
+                var classifyBtn = new Button
+                {
+                    Classes = { "secondaryPillBtn" },
+                    Content = $"Classify Uncataloged ({uncatCount})",
+                    MinHeight = 26,
+                    Height = 26,
+                    Padding = new Thickness(10, 2),
+                    FontSize = 11
+                };
+                classifyBtn.Click += async (_, _) => await AutoClassifyUncatalogedAsync(classifyBtn);
+                actionsPanel.Children.Add(classifyBtn);
+            }
             var newStackBtn = new Button
             {
                 Classes = { "chromeBtn" },
@@ -1620,17 +1601,52 @@ public partial class MainWindow : Window
                 Padding = new Thickness(8, 2)
             };
             newStackBtn.Click += OnOpenNewCollectionModalClicked;
-            Grid.SetColumn(newStackBtn, 1);
-            header.Children.Add(newStackBtn);
+            actionsPanel.Children.Add(newStackBtn);
+            Grid.SetColumn(actionsPanel, 1);
+            header.Children.Add(actionsPanel);
 
-            var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
-            foreach (SidebarStackEntry entry in stackEntries)
-                wrap.Children.Add(BuildHomeStackCard(entry));
+            double curW = Bounds.Width > 0 ? Bounds.Width : Width;
+            bool useTwoCols = !_autoCollapsedSidebar && curW >= AutoCollapseSidebarWidth && stackEntries.Count >= 2;
+
+            Control stacksBody;
+            if (useTwoCols)
+            {
+                int leftCount = (stackEntries.Count + 1) / 2;
+                var leftCol = new StackPanel { Spacing = 10 };
+                var rightCol = new StackPanel { Spacing = 10 };
+                for (int i = 0; i < stackEntries.Count; i++)
+                {
+                    Control card = BuildHomeStackCard(stackEntries[i]);
+                    if (i < leftCount) leftCol.Children.Add(card);
+                    else rightCol.Children.Add(card);
+                }
+                var grid = new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions("Auto,14,Auto"),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                };
+                Grid.SetColumn(leftCol, 0);
+                Grid.SetColumn(rightCol, 2);
+                grid.Children.Add(leftCol);
+                grid.Children.Add(rightCol);
+                stacksBody = grid;
+            }
+            else
+            {
+                var rowsStack = new StackPanel
+                {
+                    Spacing = 10,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                };
+                foreach (SidebarStackEntry entry in stackEntries)
+                    rowsStack.Children.Add(BuildHomeStackCard(entry));
+                stacksBody = rowsStack;
+            }
 
             LibHomeShelvesPanel.Children.Add(new StackPanel
             {
                 Spacing = 10,
-                Children = { header, wrap }
+                Children = { header, stacksBody }
             });
         }
 
@@ -1647,18 +1663,6 @@ public partial class MainWindow : Window
             () => SwitchLibraryTab("books"),
             recentlyAdded.Select(b => BuildBookShelfCard(b, showProgressOverlay: false))
         );
-
-        // 3. Images (only when present)
-        if (_wallpapers.Count > 0)
-        {
-            AddBookShelfRow(
-                LibHomeShelvesPanel,
-                "Images",
-                "See all →",
-                () => SwitchLibraryTab("sleep"),
-                _wallpapers.Take(12).Select(BuildArtCard)
-            );
-        }
     }
 
     private Control BuildHomeStackCard(SidebarStackEntry entry)
@@ -1680,49 +1684,69 @@ public partial class MainWindow : Window
             stackBooks = _books.Where(b => stems.Contains(PocketLibraryService.SafeStem(b.Filename))).ToList();
         }
 
-        Bitmap? thumbBmp = null;
-        foreach (PiccoBookEntry bk in stackBooks)
-        {
-            if (_bookCoverPngs.TryGetValue(bk.Filename, out byte[]? png) && png is { Length: > 0 })
-            {
-                thumbBmp = PngBytesToBitmap(png);
-                if (thumbBmp is not null) break;
-            }
-        }
+        var recentBooks = stackBooks
+            .OrderByDescending(b => b.AddedUtc)
+            .ThenBy(b => b.Title, StringComparer.OrdinalIgnoreCase)
+            .Take(4)
+            .ToList();
 
-        Control thumbContent;
-        if (thumbBmp is not null)
+        var coversStrip = new StackPanel
         {
-            var img = new Image { Source = thumbBmp, Stretch = Stretch.UniformToFill };
-            RenderOptions.SetBitmapInterpolationMode(img, BitmapInterpolationMode.HighQuality);
-            thumbContent = img;
-        }
-        else
-        {
-            thumbContent = new TextBlock
-            {
-                Text = entry.BadgeText,
-                FontFamily = new FontFamily("Consolas, monospace"),
-                FontSize = 11,
-                FontWeight = FontWeight.Bold,
-                Foreground = ResBrush("AccentBrush", "#10B981"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-        }
-
-        var thumbFrame = new Border
-        {
-            Width = 42,
-            Height = 63,
-            CornerRadius = new CornerRadius(6),
-            Background = ResBrush("PanelInnerBrush", "#121216"),
-            BorderBrush = ResBrush("BorderSubtleBrush", "#2A2F3E"),
-            BorderThickness = new Thickness(1),
-            ClipToBounds = true,
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
             VerticalAlignment = VerticalAlignment.Center,
-            Child = thumbContent
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(12, 0, 0, 0)
         };
+
+        foreach (PiccoBookEntry bk in recentBooks)
+        {
+            Control thumbContent;
+            if (_bookCoverPngs.TryGetValue(bk.Filename, out byte[]? png) && png is { Length: > 0 } && PngBytesToBitmap(png) is Bitmap bmp)
+            {
+                var img = new Image { Source = bmp, Stretch = Stretch.UniformToFill };
+                RenderOptions.SetBitmapInterpolationMode(img, BitmapInterpolationMode.HighQuality);
+                thumbContent = img;
+            }
+            else
+            {
+                thumbContent = new TextBlock
+                {
+                    Text = MakeMonogram(bk.Title),
+                    FontFamily = new FontFamily("Consolas, monospace"),
+                    FontSize = 11.5,
+                    FontWeight = FontWeight.Bold,
+                    Foreground = ResBrush("AccentBrush", "#10B981"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+            }
+
+            coversStrip.Children.Add(new Panel
+            {
+                Width = 48,
+                Height = 72,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new Border
+                    {
+                        CornerRadius = new CornerRadius(3),
+                        Background = ResBrush("PanelInnerBrush", "#121216"),
+                        ClipToBounds = true,
+                        Child = thumbContent
+                    },
+                    new Border
+                    {
+                        Background = Brushes.Transparent,
+                        BorderBrush = ResBrush("BorderBrushToken", "#2A2F3E"),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(3),
+                        IsHitTestVisible = false
+                    }
+                }
+            });
+        }
 
         string pillLabel = entry.IsDewey ? entry.BadgeText : (entry.IsUncataloged ? "UNCATALOGED" : "CUSTOM");
         var pill = new Border
@@ -1730,59 +1754,49 @@ public partial class MainWindow : Window
             Background = ResBrush("PanelInnerBrush", "#121216"),
             BorderBrush = ResBrush("BorderSubtleBrush", "#2A2F3E"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(5, 1),
-            HorizontalAlignment = HorizontalAlignment.Left,
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 2),
+            VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock
             {
                 Text = pillLabel,
                 FontFamily = new FontFamily("Consolas, monospace"),
-                FontSize = 9.5,
+                FontSize = 10.5,
                 FontWeight = FontWeight.Bold,
                 Foreground = entry.IsUncataloged ? ResBrush("TextMutedBrush", "#A1A1AA") : ResBrush("AccentBrush", "#10B981")
             }
         };
 
-        string countLabel = entry.Count == 1 ? "1 book" : $"{entry.Count} books";
-        var infoStack = new StackPanel
+        var titleBlock = new TextBlock
         {
-            Spacing = 3,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 0, 0, 0),
-            Children =
-            {
-                pill,
-                new TextBlock
-                {
-                    Text = entry.ShortName,
-                    FontSize = 13,
-                    FontWeight = FontWeight.Bold,
-                    Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA"),
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                },
-                new TextBlock
-                {
-                    Text = countLabel,
-                    FontSize = 11,
-                    Foreground = ResBrush("TextMutedBrush", "#A1A1AA")
-                }
-            }
+            Text = entry.ShortName,
+            FontSize = 15,
+            FontWeight = FontWeight.Bold,
+            Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 158,
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
         };
 
-        var cardGrid = new Grid
+        var rowContent = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-            Margin = new Thickness(10, 9),
-            Children = { thumbFrame, infoStack }
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"),
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Children = { pill, titleBlock, coversStrip }
         };
-        Grid.SetColumn(infoStack, 1);
+        Grid.SetColumn(pill, 0);
+        Grid.SetColumn(titleBlock, 1);
+        Grid.SetColumn(coversStrip, 2);
 
         var clipBorder = new Border
         {
             Background = ResBrush("BgCardBrush", "#18181B"),
             CornerRadius = new CornerRadius(10),
+            Height = 72,
+            Padding = new Thickness(12, 0, 6, 0),
             ClipToBounds = true,
-            Child = cardGrid
+            Child = rowContent
         };
         var frameOverlay = new Border
         {
@@ -1795,9 +1809,10 @@ public partial class MainWindow : Window
         var btn = new Button
         {
             Classes = { "gameCoverCardBtn" },
-            Width = 224,
-            Height = 84,
-            Margin = new Thickness(0, 0, 12, 12),
+            Width = 440,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0),
             Content = new Panel { Children = { clipBorder, frameOverlay } }
         };
         ToolTip.SetTip(btn, entry.FullTitle);
@@ -1871,12 +1886,8 @@ public partial class MainWindow : Window
 
     private void OnDevSearchChanged(object? sender, TextChangedEventArgs e)
     {
-        string q = (DevSearchBox?.Text ?? "").Trim();
-        if (!string.IsNullOrEmpty(q) && _currentView == "device" && _currentDeviceTab == "home")
-        {
-            SwitchDeviceTab("books");
-        }
-        RenderDeviceTransferView();
+        if (_currentView == "device")
+            RenderDeviceHome();
     }
 
     private void UpdateCategoryFilterVisuals()
@@ -2525,11 +2536,20 @@ public partial class MainWindow : Window
 
         if (targetId == QueueCollectionId)
         {
-            bool added = _library.SetBookQueued(_libraryRoot, _catalog, filename, true);
-            ShowToast(added ? $"Queued \"{display}\" for Picco sync" : $"\"{display}\" is already in Transfer Queue");
-            _isConfirmingQueueDrop = true;
-            if (!isMini) TransferQueuePreviewHint.Text = added ? "Queued ✓" : "Already Queued ✓";
-            HideTransferQueuePreview(delayMs: 320);
+            if (IsBookOnDeviceOrCached(filename))
+            {
+                ShowToast($"\"{display}\" is already on your BOOX Picco");
+                _activeQueuePreviewFilename = null;
+                HideTransferQueuePreview(delayMs: 0);
+            }
+            else
+            {
+                bool added = _library.SetBookQueued(_libraryRoot, _catalog, filename, true);
+                ShowToast(added ? $"Queued \"{display}\" for Picco sync" : $"\"{display}\" is already in Transfer Queue");
+                _isConfirmingQueueDrop = true;
+                if (!isMini) TransferQueuePreviewHint.Text = added ? "Queued ✓" : "Already Queued ✓";
+                HideTransferQueuePreview(delayMs: 320);
+            }
         }
         else if (targetId.StartsWith(DeweyCollectionPrefix, StringComparison.Ordinal) && targetId != UncatalogedCollectionId)
         {
@@ -2709,7 +2729,7 @@ public partial class MainWindow : Window
                 TargetId: UncatalogedCollectionId,
                 BadgeText: "---",
                 ShortName: "Uncataloged",
-                FullTitle: $"Uncataloged ({uncatalogedCount})",
+                FullTitle: "Uncataloged",
                 Count: uncatalogedCount,
                 IsDewey: false,
                 IsUncataloged: true,
@@ -2725,7 +2745,7 @@ public partial class MainWindow : Window
                 TargetId: col.Id,
                 BadgeText: MakeMonogram(col.Name),
                 ShortName: col.Name,
-                FullTitle: count > 0 ? $"{col.Name} ({count})" : col.Name,
+                FullTitle: col.Name,
                 Count: count,
                 IsDewey: false,
                 IsUncataloged: false,
@@ -2801,7 +2821,7 @@ public partial class MainWindow : Window
 
             var rowGrid = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+                ColumnDefinitions = new ColumnDefinitions("Auto,*"),
                 Children =
                 {
                     leading,
@@ -2812,15 +2832,6 @@ public partial class MainWindow : Window
                         TextTrimming = TextTrimming.CharacterEllipsis,
                         VerticalAlignment = VerticalAlignment.Center,
                         [Grid.ColumnProperty] = 1
-                    },
-                    new TextBlock
-                    {
-                        Text = entry.Count > 0 ? entry.Count.ToString() : "",
-                        FontSize = 10,
-                        Foreground = ResBrush("TextMutedBrush", "#A1A1AA"),
-                        Margin = new Thickness(5, 0, 0, 0),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        [Grid.ColumnProperty] = 2
                     }
                 }
             };
@@ -2851,7 +2862,7 @@ public partial class MainWindow : Window
                 Content = entry.IsUncataloged ? "???" : entry.BadgeText
             };
             if (active) miniBtn.Classes.Add("active");
-            ToolTip.SetTip(miniBtn, entry.IsDewey ? $"{entry.FullTitle} ({entry.Count})" : entry.FullTitle);
+            ToolTip.SetTip(miniBtn, entry.FullTitle);
             miniBtn.Click += (_, _) => OpenCollectionView(capturedId);
             MiniCollectionsPanel.Children.Add(miniBtn);
             if (!entry.IsUncataloged)
@@ -3131,7 +3142,26 @@ public partial class MainWindow : Window
         }
     }
 
+    private (string Isbn, List<string>? Subjects) TryReadLocalEpubSignals(string filename)
+    {
+        try
+        {
+            if (!filename.EndsWith(".epub", StringComparison.OrdinalIgnoreCase)) return ("", null);
+            string full = Path.Combine(_libraryRoot, "books", filename);
+            if (!File.Exists(full)) return ("", null);
+            EpubMetaResult em = PiccoFormatsService.ReadEpubMeta(full);
+            return (em.Isbn, em.Subjects);
+        }
+        catch
+        {
+            return ("", null);
+        }
+    }
+
     private async void OnAutoClassifyUncatalogedClicked(object? sender, RoutedEventArgs e)
+        => await AutoClassifyUncatalogedAsync(ColAutoClassifyBtn);
+
+    private async Task AutoClassifyUncatalogedAsync(Button? triggerBtn)
     {
         var uncataloged = _books
             .Where(b => string.IsNullOrEmpty(_library.GetBookDeweyClass(_catalog, b.Filename)))
@@ -3141,8 +3171,12 @@ public partial class MainWindow : Window
             ShowToast("All books already have Dewey Decimal classes.");
             return;
         }
-        ColAutoClassifyBtn.IsEnabled = false;
-        ColAutoClassifyBtn.Content = "Classifying…";
+        string origLabel = triggerBtn?.Content?.ToString() ?? "Auto-Classify All";
+        if (triggerBtn is not null)
+        {
+            triggerBtn.IsEnabled = false;
+            triggerBtn.Content = "Classifying…";
+        }
         int updated = 0;
         try
         {
@@ -3151,7 +3185,9 @@ public partial class MainWindow : Window
                 if (_appCts.IsCancellationRequested) break;
                 try
                 {
-                    BookMetaSuggestion? sug = await PiccoFormatsService.SuggestBookMetadataAsync(bk.Title, bk.Author, _appCts.Token);
+                    var (isbn, subjects) = TryReadLocalEpubSignals(bk.Filename);
+                    BookMetaSuggestion? sug = await PiccoFormatsService.SuggestBookMetadataAsync(
+                        bk.Title, bk.Author, _appCts.Token, isbn: isbn, localSubjects: subjects);
                     if (sug is null) continue;
                     BookMetaRecord cur = _library.GetBookMeta(_catalog, bk.Filename);
                     string nextCat = !string.IsNullOrEmpty(cur.Category) ? cur.Category : sug.Category;
@@ -3171,8 +3207,11 @@ public partial class MainWindow : Window
         }
         finally
         {
-            ColAutoClassifyBtn.IsEnabled = true;
-            ColAutoClassifyBtn.Content = "Auto-Classify All";
+            if (triggerBtn is not null)
+            {
+                triggerBtn.IsEnabled = true;
+                triggerBtn.Content = origLabel;
+            }
         }
     }
 
@@ -3265,9 +3304,16 @@ public partial class MainWindow : Window
         SwitchView("detail");
     }
 
+    private bool IsBookOnDeviceOrCached(string filename)
+    {
+        if (IsDeviceConnected)
+            return FindSyncItem(SyncItemKind.Book, filename) is { Status: SyncItemStatus.OnBoth or SyncItemStatus.Modified };
+        return _library.IsBookKnownOnDevice(_catalog, filename);
+    }
+
     private void PopulateBookDetail(PiccoBookEntry book)
     {
-        bool isEpub = book.Format == "EPUB";
+        bool canEditMeta = book.Format is "EPUB" or "OPUB";
         DetailMonogramText.Text = MakeMonogram(book.Title);
 
         _bookCoverPngs.TryGetValue(book.Filename, out byte[]? covPng);
@@ -3284,118 +3330,101 @@ public partial class MainWindow : Window
             DetailCoverFallback.IsVisible = true;
         }
 
-        // On-device status & actions (Queue button works offline!)
-        bool isQueued = _library.IsBookQueued(_catalog, book.Filename);
-        bool onDeviceUpToDate = false;
-        if (!IsDeviceConnected)
+        // Smart Device Cache + Mutually Exclusive Queue vs Remove actions
+        bool isOnDevice = IsBookOnDeviceOrCached(book.Filename);
+        bool isModifiedOnDevice = IsDeviceConnected && FindSyncItem(SyncItemKind.Book, book.Filename)?.Status == SyncItemStatus.Modified;
+
+        if (isOnDevice)
         {
-            KvCacheText.Text = isQueued ? "Queued for next Picco sync" : "Picco disconnected · Saved in Library";
-            DetailSyncActionBtn.IsVisible = false;
-            DetailRemoveDeviceBtn.IsVisible = false;
+            DetailQueueToggleBtn.IsVisible = false;
+            DetailRemoveDeviceBtn.IsVisible = true;
+
+            if (IsDeviceConnected)
+            {
+                KvCacheText.Text = isModifiedOnDevice ? "On your BOOX Picco · Update ready" : "On your BOOX Picco";
+                DetailRemoveDeviceBtn.Content = "Remove from Device";
+                DetailRemoveDeviceBtn.Classes.Set("active", false);
+                ToolTip.SetTip(DetailRemoveDeviceBtn, "Remove from BOOX Picco (reading progress is backed up)");
+                DetailSyncActionBtn.Content = "Update on Device";
+                DetailSyncActionBtn.IsVisible = isModifiedOnDevice;
+            }
+            else
+            {
+                bool pendingRem = _library.IsBookPendingRemoval(_catalog, book.Filename);
+                KvCacheText.Text = pendingRem ? "On your BOOX Picco · Marked to remove on sync" : "On your BOOX Picco (cached)";
+                DetailRemoveDeviceBtn.Content = pendingRem ? "Remove on Next Sync ✓" : "Remove from Device";
+                DetailRemoveDeviceBtn.Classes.Set("active", pendingRem);
+                ToolTip.SetTip(DetailRemoveDeviceBtn, "Picco is offline — marks this book to be removed on your next sync");
+                DetailSyncActionBtn.IsVisible = false;
+            }
         }
         else
         {
-            DeviceSyncItem? sync = FindSyncItem(SyncItemKind.Book, book.Filename);
-            switch (sync?.Status)
-            {
-                case SyncItemStatus.OnBoth:
-                    onDeviceUpToDate = true;
-                    KvCacheText.Text = "On your BOOX Picco";
-                    DetailSyncActionBtn.IsVisible = false;
-                    DetailRemoveDeviceBtn.IsVisible = true;
-                    ToolTip.SetTip(DetailRemoveDeviceBtn, "Remove from BOOX Picco (reading progress is backed up)");
-                    break;
-                case SyncItemStatus.Modified:
-                    KvCacheText.Text = "On your BOOX Picco · Update ready";
-                    DetailSyncActionBtn.Content = "Update on Device";
-                    DetailSyncActionBtn.IsVisible = true;
-                    DetailRemoveDeviceBtn.IsVisible = true;
-                    ToolTip.SetTip(DetailRemoveDeviceBtn, "Remove from BOOX Picco (reading progress is backed up)");
-                    break;
-                default:
-                    KvCacheText.Text = isQueued ? "Queued for next Picco sync" : "Not on your BOOX Picco";
-                    DetailSyncActionBtn.Content = "Send Now";
-                    DetailSyncActionBtn.IsVisible = true;
-                    DetailRemoveDeviceBtn.IsVisible = false;
-                    break;
-            }
-        }
+            DetailRemoveDeviceBtn.IsVisible = false;
+            DetailSyncActionBtn.IsVisible = false;
 
-        if (DetailQueueToggleBtn is not null)
-        {
-            DetailQueueToggleBtn.IsVisible = !onDeviceUpToDate;
+            bool isQueued = _library.IsBookQueued(_catalog, book.Filename);
+            KvCacheText.Text = isQueued ? "Queued for next Picco sync" : "Not on your BOOX Picco";
+            DetailQueueToggleBtn.IsVisible = true;
             DetailQueueToggleBtn.Content = isQueued ? "Queued ✓" : "Queue for Picco";
             DetailQueueToggleBtn.Classes.Set("active", isQueued);
         }
 
-        // Local catalog metadata (Fiction/Nonfiction + Dewey Decimal + Genres + Custom Stacks)
+        // Local catalog metadata (Dewey Decimal + Genres + Custom Stacks)
         BookMetaRecord meta = _library.GetBookMeta(_catalog, book.Filename);
-        DetailCatUnsetBtn?.Classes.Set("active", string.IsNullOrEmpty(meta.Category));
-        DetailCatFictionBtn?.Classes.Set("active", string.Equals(meta.Category, "Fiction", StringComparison.OrdinalIgnoreCase));
-        DetailCatNonfictionBtn?.Classes.Set("active", string.Equals(meta.Category, "Nonfiction", StringComparison.OrdinalIgnoreCase));
         SyncDetailDeweyControls(meta.DeweyCode);
         if (MetaGenresBox is not null)
             MetaGenresBox.Text = string.Join(", ", meta.Genres ?? new List<string>());
-        RenderDetailCollectionChips(book.Filename);
 
+        if (TopbarBookTitleText is not null)
+            TopbarBookTitleText.Text = book.Title;
         MetaTitleBox.Text = book.Title;
         MetaAuthorBox.Text = book.Author;
-        MetaTitleBox.IsEnabled = isEpub;
-        MetaAuthorBox.IsEnabled = isEpub;
-        SaveMetaBtn.IsEnabled = isEpub;
+        MetaTitleBox.IsEnabled = canEditMeta;
+        MetaAuthorBox.IsEnabled = canEditMeta;
+        SaveMetaBtn.IsEnabled = canEditMeta;
 
         KvFormatText.Text = book.Format;
         KvSizeText.Text = FmtBytes(book.SizeBytes);
         KvProgressText.Text = $"{book.ProgressPercent:0.0}%";
+        if (DetailMarkFinishedBtn is not null)
+            DetailMarkFinishedBtn.IsVisible = book.ProgressPercent < 98.0;
+        if (DetailResetProgressBtn is not null)
+            DetailResetProgressBtn.IsVisible = book.ProgressPercent > 0.05;
         SyncDetailCoverHeight();
         Dispatcher.UIThread.Post(SyncDetailCoverHeight, DispatcherPriority.Render);
     }
 
-    private void RenderDetailCollectionChips(string filename)
+    private async void OnDetailMarkFinishedClicked(object? sender, RoutedEventArgs e)
     {
-        if (DetailCollectionsWrapPanel is null) return;
-        DetailCollectionsWrapPanel.Children.Clear();
-        string stem = PocketLibraryService.SafeStem(filename);
-
-        foreach (BookCollection col in _catalog.Collections)
+        if (_activeBook is null) return;
+        PiccoBookEntry book = _activeBook;
+        await Task.Run(() =>
         {
-            bool member = col.BookStems.Any(s => string.Equals(s, stem, StringComparison.OrdinalIgnoreCase));
-            var chip = new Button
-            {
-                Classes = { "tagChipBtn" },
-                Content = member ? $"✓ {col.Name}" : col.Name,
-                Margin = new Thickness(0, 0, 6, 5)
-            };
-            if (member) chip.Classes.Add("active");
-            string capturedId = col.Id;
-            chip.Click += (_, _) =>
-            {
-                if (member) _library.RemoveBookFromCollection(_libraryRoot, _catalog, capturedId, filename);
-                else _library.AddBookToCollection(_libraryRoot, _catalog, capturedId, filename);
-                RenderDetailCollectionChips(filename);
-                RenderSidebarCollections();
-            };
-            DetailCollectionsWrapPanel.Children.Add(chip);
-        }
+            _library.SetBookProgressLocal(_libraryRoot, book.Filename, book.Title, book.Author, 100.0, finished: true);
+            if (IsDeviceConnected && !string.IsNullOrWhiteSpace(_activeRoot))
+                _device.SetBookProgressOnDevice(_activeRoot, book.Filename, book.Title, book.Author, 100.0, finished: true);
+        }, _appCts.Token);
 
-        var newChip = new Button
-        {
-            Classes = { "tagChipBtn" },
-            Content = "+ New",
-            Margin = new Thickness(0, 0, 0, 5)
-        };
-        newChip.Click += OnOpenNewCollectionModalClicked;
-        DetailCollectionsWrapPanel.Children.Add(newChip);
+        ShowToast($"Marked \"{book.Title}\" as finished (100%)");
+        if (IsDeviceConnected) await RefreshDeviceOnlyAsync();
+        await RefreshLocalLibraryAsync();
     }
 
-    private void OnDetailCategoryClicked(object? sender, RoutedEventArgs e)
+    private async void OnDetailResetProgressClicked(object? sender, RoutedEventArgs e)
     {
-        if (_activeBook is null || sender is not Button { Tag: string cat }) return;
-        var genres = ParseGenresInput(MetaGenresBox?.Text);
-        _library.SetBookMeta(_libraryRoot, _catalog, _activeBook.Filename, cat, genres);
-        PopulateBookDetail(_activeBook);
-        RefreshGenreFilterCombo();
-        RenderBookCards();
+        if (_activeBook is null) return;
+        PiccoBookEntry book = _activeBook;
+        await Task.Run(() =>
+        {
+            _library.SetBookProgressLocal(_libraryRoot, book.Filename, book.Title, book.Author, 0.0, finished: false);
+            if (IsDeviceConnected && !string.IsNullOrWhiteSpace(_activeRoot))
+                _device.SetBookProgressOnDevice(_activeRoot, book.Filename, book.Title, book.Author, 0.0, finished: false);
+        }, _appCts.Token);
+
+        ShowToast($"Reset reading progress for \"{book.Title}\" to 0%");
+        if (IsDeviceConnected) await RefreshDeviceOnlyAsync();
+        await RefreshLocalLibraryAsync();
     }
 
     private static List<string> ParseGenresInput(string? raw)
@@ -3511,53 +3540,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnDetailAutoFillMetaClicked(object? sender, RoutedEventArgs e)
-    {
-        if (_activeBook is null) return;
-        PiccoBookEntry bk = _activeBook;
-        if (DetailAutoFillMetaBtn is not null)
-        {
-            DetailAutoFillMetaBtn.IsEnabled = false;
-            DetailAutoFillMetaBtn.Content = "Searching…";
-        }
-        try
-        {
-            BookMetaSuggestion? sug = await PiccoFormatsService.SuggestBookMetadataAsync(bk.Title, bk.Author, _appCts.Token);
-            if (sug is null)
-            {
-                ShowToast("No online category/Dewey match found.");
-                return;
-            }
-            BookMetaRecord cur = _library.GetBookMeta(_catalog, bk.Filename);
-            string nextCat = !string.IsNullOrEmpty(sug.Category) ? sug.Category : cur.Category;
-            var mergedGenres = (cur.Genres ?? new List<string>()).Concat(sug.Genres).ToList();
-            string nextDewey = !string.IsNullOrEmpty(sug.DeweyCode) ? sug.DeweyCode : cur.DeweyCode;
-            _library.SetBookMeta(_libraryRoot, _catalog, bk.Filename, nextCat, mergedGenres, nextDewey);
-            RefreshGenreFilterCombo();
-            RenderSidebarCollections();
-            if (_activeBook is not null && string.Equals(_activeBook.Filename, bk.Filename, StringComparison.OrdinalIgnoreCase))
-                PopulateBookDetail(_activeBook);
-            string badge = !string.IsNullOrEmpty(nextDewey) ? $" · {nextDewey}" : "";
-            ShowToast($"Updated metadata ({(string.IsNullOrEmpty(nextCat) ? "genres" : nextCat)}{badge})");
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            ShowToast($"Auto-fill failed: {ex.Message}");
-        }
-        finally
-        {
-            if (DetailAutoFillMetaBtn is not null)
-            {
-                DetailAutoFillMetaBtn.IsEnabled = true;
-                DetailAutoFillMetaBtn.Content = "Auto-Fill";
-            }
-        }
-    }
-
     private void OnDetailQueueToggleClicked(object? sender, RoutedEventArgs e)
     {
         if (_activeBook is null) return;
+        if (IsBookOnDeviceOrCached(_activeBook.Filename))
+        {
+            ShowToast($"\"{_activeBook.Title}\" is already on your BOOX Picco");
+            PopulateBookDetail(_activeBook);
+            return;
+        }
         bool nowQueued = !_library.IsBookQueued(_catalog, _activeBook.Filename);
         _library.SetBookQueued(_libraryRoot, _catalog, _activeBook.Filename, nowQueued);
         PopulateBookDetail(_activeBook);
@@ -3569,11 +3560,13 @@ public partial class MainWindow : Window
     {
         if (DetailMetaCard is null || DetailCoverHost is null) return;
         double h = Math.Round(DetailMetaCard.Bounds.Height);
-        if (h < 120) return;
-        if (Math.Abs(DetailCoverHost.Height - h) > 0.5)
+        if (h < 180) return;
+        double btnH = (DetailEditCoverBtn?.Bounds.Height > 0 ? DetailEditCoverBtn.Bounds.Height : 32.0) + 10.0;
+        double covH = Math.Max(180, Math.Round(h - btnH));
+        if (Math.Abs(DetailCoverHost.Height - covH) > 0.5)
         {
-            DetailCoverHost.Height = h;
-            DetailCoverHost.Width = Math.Round(h * (2.0 / 3.0));
+            DetailCoverHost.Height = covH;
+            DetailCoverHost.Width = Math.Round(covH * (2.0 / 3.0));
         }
     }
 
@@ -3590,7 +3583,17 @@ public partial class MainWindow : Window
 
     private async void OnDetailRemoveFromDeviceClicked(object? sender, RoutedEventArgs e)
     {
-        if (_activeBook is null || !EnsureConnected()) return;
+        if (_activeBook is null) return;
+        if (!IsDeviceConnected)
+        {
+            bool nextPending = !_library.IsBookPendingRemoval(_catalog, _activeBook.Filename);
+            _library.SetBookPendingRemoval(_libraryRoot, _catalog, _activeBook.Filename, nextPending);
+            PopulateBookDetail(_activeBook);
+            ShowToast(nextPending
+                ? $"Marked \"{_activeBook.Title}\" to remove on next Picco sync"
+                : $"Unmarked \"{_activeBook.Title}\" for removal");
+            return;
+        }
         await RunSingleTransferAsync(new TransferOperation(SyncItemKind.Book, _activeBook.Filename, TransferAction.RemoveFromDevice));
     }
 
@@ -4337,8 +4340,8 @@ public partial class MainWindow : Window
             await RunSingleTransferAsync(new TransferOperation(SyncItemKind.Wallpaper, outName, TransferAction.Push));
             if (IsDeviceConnected)
             {
-                await Task.Run(() => _device.SetActiveSleepWallpaper(_activeRoot!, outName), _appCts.Token);
                 await RefreshDeviceOnlyAsync();
+                ShowToast($"Copied {outName} to Picco (/images/) — select it under Settings → Screensaver");
             }
         }
     }
@@ -4599,6 +4602,7 @@ public partial class MainWindow : Window
         bool alsoPush)
     {
         var imported = new List<string>();
+        var importedSignals = new Dictionary<string, (string Isbn, List<string>? Subjects)>(StringComparer.OrdinalIgnoreCase);
         int failed = 0;
 
         foreach (string local in paths)
@@ -4606,6 +4610,16 @@ public partial class MainWindow : Window
             if (_appCts.IsCancellationRequested) break;
             string ext = Path.GetExtension(local).ToLowerInvariant();
             string leaf = Path.GetFileName(local);
+            (string Isbn, List<string>? Subjects) epubSig = ("", null);
+            if (ext == ".epub")
+            {
+                try
+                {
+                    EpubMetaResult em = PiccoFormatsService.ReadEpubMeta(local);
+                    epubSig = (em.Isbn, em.Subjects);
+                }
+                catch { }
+            }
 
             try
             {
@@ -4639,6 +4653,8 @@ public partial class MainWindow : Window
                         throw new InvalidDataException(vr.Summary);
                     string outName = Path.GetFileName(res.OutputPath);
                     imported.Add(outName);
+                    if (!string.IsNullOrEmpty(epubSig.Isbn) || epubSig.Subjects is { Count: > 0 })
+                        importedSignals[outName] = epubSig;
                     if (paths.Count == 1)
                         ShowToast($"Added {outName} ({res.ChapterCount} ch, {FmtBytes(res.OutputBytes)}) to Library");
                 }
@@ -4653,6 +4669,8 @@ public partial class MainWindow : Window
                 {
                     var stats = await Task.Run(() => _device.ImportEpub(_libraryRoot, local, optimizeEpub, optOpts), _appCts.Token);
                     imported.Add(leaf);
+                    if (!string.IsNullOrEmpty(epubSig.Isbn) || epubSig.Subjects is { Count: > 0 })
+                        importedSignals[leaf] = epubSig;
                     if (paths.Count == 1)
                         ShowToast($"Added {leaf} ({FmtBytes(stats.OptimizedBytes)}) to Library");
                 }
@@ -4674,7 +4692,7 @@ public partial class MainWindow : Window
             ShowToast($"Imported {imported.Count} book(s) into Library{failSuffix}");
         }
 
-        // Best-effort background metadata auto-suggest (Fiction/Nonfiction + Genres/Topics)
+        // Best-effort background metadata auto-suggest (ISBN + embedded subjects + multi-source online lookup)
         var importedSnapshot = imported
             .Select(fn => _books.FirstOrDefault(b => string.Equals(b.Filename, fn, StringComparison.OrdinalIgnoreCase)))
             .Where(b => b is not null)
@@ -4690,7 +4708,9 @@ public partial class MainWindow : Window
                 if (!string.IsNullOrEmpty(existing.Category) && existing.Genres is { Count: > 0 } && !string.IsNullOrEmpty(existing.DeweyCode)) continue;
                 try
                 {
-                    BookMetaSuggestion? sug = await PiccoFormatsService.SuggestBookMetadataAsync(bk.Title, bk.Author, _appCts.Token);
+                    importedSignals.TryGetValue(bk.Filename, out var sig);
+                    BookMetaSuggestion? sug = await PiccoFormatsService.SuggestBookMetadataAsync(
+                        bk.Title, bk.Author, _appCts.Token, isbn: sig.Isbn, localSubjects: sig.Subjects);
                     if (sug is null) continue;
                     string nextCat = !string.IsNullOrEmpty(existing.Category) ? existing.Category : sug.Category;
                     var mergedGenres = (existing.Genres ?? new List<string>()).Concat(sug.Genres).ToList();
@@ -4866,29 +4886,39 @@ public partial class MainWindow : Window
         SwitchView("artdetail");
     }
 
+    private void SyncArtDetailPreviewHeight()
+    {
+        if (ArtDetailMetaCard is null || ArtDetailPreviewHost is null) return;
+        double h = Math.Round(ArtDetailMetaCard.Bounds.Height);
+        if (h < 180) return;
+        double btnH = (ArtDetailEditBtn?.Bounds.Height > 0 ? ArtDetailEditBtn.Bounds.Height : 32.0) + 10.0;
+        double imgH = Math.Max(180, Math.Round(h - btnH));
+        if (Math.Abs(ArtDetailPreviewHost.Height - imgH) > 0.5)
+        {
+            ArtDetailPreviewHost.Height = imgH;
+            ArtDetailPreviewHost.Width = Math.Round(imgH * (3.0 / 5.0));
+        }
+    }
+
+    private void OnArtDetailMetaCardSizeChanged(object? sender, SizeChangedEventArgs e)
+        => SyncArtDetailPreviewHeight();
+
     private void PopulateArtDetail(PiccoWallpaperEntry wp)
     {
-        ArtHeroTitleText.Text = wp.Filename;
-        ArtDetailNameBox.Text = Path.GetFileNameWithoutExtension(wp.Filename);
+        string displayName = Path.GetFileNameWithoutExtension(wp.Filename);
+        if (TopbarArtTitleText is not null) TopbarArtTitleText.Text = displayName;
+        ArtDetailNameBox.Text = displayName;
 
         _wallpaperPngs.TryGetValue(wp.Filename, out byte[]? png);
         Bitmap? av = PngBytesToBitmap(png);
         if (av is not null)
         {
-            ArtHeroBackdropImage.Source = av;
-            ArtHeroBackdropImage.IsVisible = true;
-            ArtHeroMiniImage.Source = av;
-            ArtHeroMiniImage.IsVisible = true;
-            ArtHeroMiniFallback.IsVisible = false;
             ArtDetailPreviewImage.Source = av;
             ArtDetailPreviewImage.IsVisible = true;
             ArtDetailPreviewFallback.IsVisible = false;
         }
         else
         {
-            ArtHeroBackdropImage.IsVisible = false;
-            ArtHeroMiniImage.IsVisible = false;
-            ArtHeroMiniFallback.IsVisible = true;
             ArtDetailPreviewImage.IsVisible = false;
             ArtDetailPreviewFallback.IsVisible = true;
         }
@@ -4897,25 +4927,10 @@ public partial class MainWindow : Window
         bool isMenu = sync?.IsActiveSleep ?? false;
         bool isBook = sync?.IsActiveReaderSleep ?? false;
         bool isPowerOff = sync?.IsActivePowerOff ?? false;
-        bool isAny = isMenu || isBook || isPowerOff;
         bool hasMaster = _library.HasArtSidecar(_libraryRoot, "sleep", wp.Filename);
 
-        ArtHeroActiveBadge.IsVisible = isAny;
-        if (ArtHeroActiveBadgeText is not null)
-        {
-            ArtHeroActiveBadgeText.Text = (isMenu && isBook)
-                ? "MENU + BOOK SLEEP"
-                : isMenu
-                    ? "MENU SLEEP"
-                    : isBook
-                        ? "BOOK SLEEP"
-                        : "POWER OFF";
-        }
-
-        ArtHeroSubtitleText.Text = $"480×800 · {FmtBytes(wp.SizeBytes)}{(hasMaster ? " · Original preserved" : "")}";
         ArtKvSizeText.Text = FmtBytes(wp.SizeBytes);
         ArtKvMasterText.Text = hasMaster ? "Preserved ✓" : "Decoded .opg";
-        ArtKvPathText.Text = $"library/images/{wp.Filename}";
 
         var activeRoles = new List<string>();
         if (isMenu && isBook) activeRoles.Add("Menu + Book Sleep");
@@ -4926,75 +4941,36 @@ public partial class MainWindow : Window
         }
         if (isPowerOff) activeRoles.Add("Power-Off");
 
-        ArtKvSyncText.Text = activeRoles.Count > 0
-            ? $"Active on Picco ({string.Join(" · ", activeRoles)})"
-            : sync?.Status switch
-            {
-                SyncItemStatus.OnBoth => "On Picco",
-                SyncItemStatus.Modified => "Modified in Library (needs update on Picco)",
-                _ => "Local Library"
-            };
+        bool isOnDevice = IsDeviceConnected && sync is { Status: SyncItemStatus.OnBoth or SyncItemStatus.Modified };
+        ArtKvSyncText.Text = !IsDeviceConnected
+            ? "Connect Picco to check status"
+            : activeRoles.Count > 0
+                ? $"On your BOOX Picco · {string.Join(", ", activeRoles)}"
+                : sync?.Status switch
+                {
+                    SyncItemStatus.OnBoth => "On your BOOX Picco",
+                    SyncItemStatus.Modified => "Update ready for your BOOX Picco",
+                    _ => "Not on your BOOX Picco"
+                };
 
-        if (!IsDeviceConnected)
-        {
-            ArtDetailSyncBtn.Content = "Send to Picco";
-            ArtDetailSyncBtn.IsEnabled = false;
-            ToolTip.SetTip(ArtDetailSyncBtn, "Connect BOOX Picco via USB Transfer Mode");
-        }
-        else if (isMenu && isBook)
-        {
-            ArtDetailSyncBtn.Content = "Active on Both ✓";
-            ArtDetailSyncBtn.IsEnabled = false;
-            ToolTip.SetTip(ArtDetailSyncBtn, "Currently set as both Menu & Book sleep screen on your BOOX Picco");
-        }
-        else
-        {
-            ArtDetailSyncBtn.IsEnabled = true;
-            switch (sync?.Status)
-            {
-                case SyncItemStatus.OnBoth:
-                    ArtDetailSyncBtn.Content = "Set Both Sleep Screens";
-                    ToolTip.SetTip(ArtDetailSyncBtn, "Already on Picco — click to set as both Menu & Book sleep screen");
-                    break;
-                case SyncItemStatus.Modified:
-                    ArtDetailSyncBtn.Content = "Update on Picco";
-                    ToolTip.SetTip(ArtDetailSyncBtn, "Modified in Library — click to update copy on Picco");
-                    break;
-                default:
-                    ArtDetailSyncBtn.Content = "Send to Picco";
-                    ToolTip.SetTip(ArtDetailSyncBtn, "Send this sleep screen to your connected BOOX Picco");
-                    break;
-            }
-        }
+        if (ArtDetailSendDeviceBtn is not null)
+            ArtDetailSendDeviceBtn.IsVisible = IsDeviceConnected && !isOnDevice;
+        if (ArtDetailRemovePiccoBtn is not null)
+            ArtDetailRemovePiccoBtn.IsVisible = isOnDevice;
+        if (ArtDetailUpdateDeviceBtn is not null)
+            ArtDetailUpdateDeviceBtn.IsVisible = IsDeviceConnected && sync?.Status == SyncItemStatus.Modified;
 
-        if (ArtSleepAssignHintText is not null)
-        {
-            ArtSleepAssignHintText.Text = IsDeviceConnected
-                ? "Assign this image to your Picco's Menu sleep (replaces BOOX ads), Book sleep (replaces cactuses), or Power-Off screen."
-                : "Connect your BOOX Picco via USB to assign Menu, Book, or Power-Off screens.";
-        }
-        if (ArtSetMenuSleepBtn is not null)
-        {
-            ArtSetMenuSleepBtn.IsEnabled = IsDeviceConnected;
-            ArtSetMenuSleepBtn.Content = isMenu ? "Menu Sleep ✓" : "Menu Sleep";
-        }
-        if (ArtSetBookSleepBtn is not null)
-        {
-            ArtSetBookSleepBtn.IsEnabled = IsDeviceConnected;
-            ArtSetBookSleepBtn.Content = isBook ? "Book Sleep ✓" : "Book Sleep";
-        }
-        if (ArtSetBothSleepBtn is not null)
-        {
-            ArtSetBothSleepBtn.IsEnabled = IsDeviceConnected;
-            ArtSetBothSleepBtn.Content = (isMenu && isBook) ? "Set Both ✓" : "Set Both";
-        }
-        if (ArtSetPowerOffBtn is not null)
-        {
-            ArtSetPowerOffBtn.IsEnabled = IsDeviceConnected;
-            ArtSetPowerOffBtn.Content = isPowerOff ? "Power-Off ✓" : "Power-Off";
-        }
+        SyncArtDetailPreviewHeight();
+        Dispatcher.UIThread.Post(SyncArtDetailPreviewHeight, DispatcherPriority.Render);
+    }
 
-        ArtDetailRemovePiccoBtn.IsVisible = IsDeviceConnected && sync is { Status: SyncItemStatus.OnBoth or SyncItemStatus.Modified };
+    private void OnArtDetailNameKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            OnArtDetailRenameClicked(sender, new RoutedEventArgs());
+        }
     }
 
     private void OnArtDetailEditInStudioClicked(object? sender, RoutedEventArgs e)
@@ -5003,52 +4979,11 @@ public partial class MainWindow : Window
         OpenWallpaperInArtStudio(_activeWallpaper.Filename);
     }
 
-    private async void OnArtDetailAssignSleepClicked(object? sender, RoutedEventArgs e)
-    {
-        if (_activeWallpaper is null || !EnsureConnected()) return;
-        if (sender is not Button { Tag: string tag }) return;
-
-        SleepWallpaperTarget target = tag switch
-        {
-            "menu" => SleepWallpaperTarget.Menu,
-            "book" => SleepWallpaperTarget.Book,
-            "poweroff" => SleepWallpaperTarget.PowerOff,
-            _ => SleepWallpaperTarget.Both
-        };
-
-        string fn = _activeWallpaper.Filename;
-        DeviceSyncItem? sync = FindSyncItem(SyncItemKind.Wallpaper, fn);
-        if (sync is null || sync.Status is SyncItemStatus.LibraryOnly or SyncItemStatus.Modified)
-        {
-            TransferAction act = sync?.Status == SyncItemStatus.Modified ? TransferAction.UpdateOnDevice : TransferAction.Push;
-            await RunSingleTransferAsync(new TransferOperation(SyncItemKind.Wallpaper, fn, act));
-            if (!IsDeviceConnected) return;
-        }
-
-        await Task.Run(() => _device.SetSleepWallpaper(_activeRoot!, fn, target), _appCts.Token);
-        string msg = target switch
-        {
-            SleepWallpaperTarget.Menu => $"Set {fn} as Menu Sleep screen (replaces BOOX ads)",
-            SleepWallpaperTarget.Book => $"Set {fn} as Book Sleep screen (replaces cactuses)",
-            SleepWallpaperTarget.PowerOff => $"Set {fn} as Power-Off screen",
-            _ => $"Set {fn} for both Menu & Book sleep"
-        };
-        ShowToast(msg);
-        await RefreshDeviceOnlyAsync();
-    }
-
     private async void OnArtDetailSyncActionClicked(object? sender, RoutedEventArgs e)
     {
         if (_activeWallpaper is null || !EnsureConnected()) return;
         string fn = _activeWallpaper.Filename;
         DeviceSyncItem? sync = FindSyncItem(SyncItemKind.Wallpaper, fn);
-        if (sync?.Status == SyncItemStatus.OnBoth)
-        {
-            await Task.Run(() => _device.SetSleepWallpaper(_activeRoot!, fn, SleepWallpaperTarget.Both), _appCts.Token);
-            ShowToast($"Set {fn} for both Menu & Book sleep");
-            await RefreshDeviceOnlyAsync();
-            return;
-        }
         TransferAction act = sync?.Status == SyncItemStatus.Modified ? TransferAction.UpdateOnDevice : TransferAction.Push;
         await RunSingleTransferAsync(new TransferOperation(SyncItemKind.Wallpaper, fn, act));
     }
@@ -5466,144 +5401,7 @@ public partial class MainWindow : Window
         await RefreshLocalLibraryAsync();
     }
 
-    // --- Device Hub: Books & Images On-Device Card Grids (matching Library) ---
-
-    private void OnDevFilterChanged(object? sender, TextChangedEventArgs e) => RenderDeviceTransferView();
-
-    private void UpdateDevSortButtonVisuals()
-    {
-        void UpdateBtn(Button? b, string m, string label)
-        {
-            if (b is null) return;
-            bool active = _devSortMode == m;
-            b.Classes.Set("active", active);
-            b.Content = $"{label} {(active ? (_devSortAsc ? "↑" : "↓") : "↕")}";
-        }
-        UpdateBtn(DevSortTitleBtn, "title", "Title");
-        UpdateBtn(DevSortAuthorBtn, "author", "Author");
-        UpdateBtn(DevSortProgressBtn, "progress", "Progress");
-    }
-
-    private void OnDevSortClicked(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: string mode }) return;
-        if (_devSortMode == mode) _devSortAsc = !_devSortAsc;
-        else
-        {
-            _devSortMode = mode;
-            _devSortAsc = mode is "title" or "author";
-        }
-        UpdateDevSortButtonVisuals();
-        RenderDeviceTransferView();
-    }
-
-    private void RenderDeviceTransferView()
-    {
-        bool connected = IsDeviceConnected;
-        DevDisconnectedHost.IsVisible = !connected;
-        DevConnectedTransferGrid.IsVisible = connected;
-
-        if (!connected)
-            return;
-
-        bool isImagesTab = _currentDeviceTab == "images";
-        SyncItemKind targetKind = isImagesTab ? SyncItemKind.Wallpaper : SyncItemKind.Book;
-        string q = (DevSearchBox?.Text ?? "").Trim();
-
-        // Show items currently on the Picco (no status filter strip or manual queueing)
-        IEnumerable<DeviceSyncItem> filtered = _syncRoster.Where(i =>
-            i.Kind == targetKind && i.Status != SyncItemStatus.LibraryOnly);
-
-        if (!string.IsNullOrEmpty(q))
-        {
-            filtered = filtered.Where(i =>
-                i.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                i.Filename.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                i.Subtitle.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                i.Author.Contains(q, StringComparison.OrdinalIgnoreCase));
-        }
-
-        IOrderedEnumerable<DeviceSyncItem> ordered = isImagesTab
-            ? filtered.OrderBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)
-            : _devSortMode switch
-            {
-                "author" => _devSortAsc
-                    ? filtered.OrderBy(i => i.Author, StringComparer.OrdinalIgnoreCase)
-                    : filtered.OrderByDescending(i => i.Author, StringComparer.OrdinalIgnoreCase),
-                "progress" => _devSortAsc
-                    ? filtered.OrderBy(i => i.ProgressPercent)
-                    : filtered.OrderByDescending(i => i.ProgressPercent),
-                _ => _devSortAsc
-                    ? filtered.OrderBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)
-                    : filtered.OrderByDescending(i => i.DisplayName, StringComparer.OrdinalIgnoreCase),
-            };
-
-        DeviceCardsWrapPanel.Children.Clear();
-        var list = ordered.ToList();
-        if (list.Count == 0)
-        {
-            if (string.IsNullOrEmpty(q))
-            {
-                var syncBtn = new Button { Classes = { "primaryPillBtn" }, Content = "Sync Device", HorizontalAlignment = HorizontalAlignment.Center };
-                syncBtn.Click += OnSyncDeviceClicked;
-                DevCardsEmptyHost.Content = new Border
-                {
-                    Width = 360,
-                    Background = ResBrush("BgCardBrush", "#18181B"),
-                    BorderBrush = ResBrush("BorderBrushToken", "#2A2F3E"),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(12),
-                    Padding = new Thickness(24, 22),
-                    Child = new StackPanel
-                    {
-                        Spacing = 10,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        Children =
-                        {
-                            new TextBlock
-                            {
-                                Text = isImagesTab ? "No images on your Picco" : "No books on your Picco",
-                                FontSize = 15,
-                                FontWeight = FontWeight.Bold,
-                                Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA"),
-                                HorizontalAlignment = HorizontalAlignment.Center
-                            },
-                            new TextBlock
-                            {
-                                Text = "Press Sync Device to copy your Library over.",
-                                FontSize = 12,
-                                Foreground = ResBrush("TextMutedBrush", "#A1A1AA"),
-                                TextAlignment = TextAlignment.Center
-                            },
-                            syncBtn
-                        }
-                    }
-                };
-            }
-            else
-            {
-                DevCardsEmptyHost.Content = new TextBlock
-                {
-                    Text = isImagesTab ? "No matching images." : "No matching books.",
-                    FontSize = 12.5,
-                    Foreground = ResBrush("TextMutedBrush", "#A1A1AA"),
-                    HorizontalAlignment = HorizontalAlignment.Center
-                };
-            }
-            DevCardsEmptyHost.IsVisible = true;
-        }
-        else
-        {
-            DevCardsEmptyHost.IsVisible = false;
-            DevCardsEmptyHost.Content = null;
-            foreach (DeviceSyncItem item in list)
-            {
-                DeviceCardsWrapPanel.Children.Add(isImagesTab ? BuildDeviceImageCard(item) : BuildDeviceBookCard(item));
-            }
-        }
-
-        UpdateTransferBar();
-    }
+    // --- Device Hub: Unified Lite View (Stats -> Books Row -> Images Row) ---
 
     private Control BuildDeviceSyncCard(DeviceSyncItem item, double cardWidth, double artHeight, bool isImageCard)
     {
@@ -5846,61 +5644,7 @@ public partial class MainWindow : Window
         }
 
         Control actionRow;
-        if (isImageCard)
-        {
-            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,4,*,4,28") };
-            string wpFn = item.Filename;
-
-            var menuBtn = new Button
-            {
-                Classes = { item.IsActiveSleep ? "primaryPillBtn" : "secondaryPillBtn" },
-                Content = item.IsActiveSleep ? "Menu ✓" : "Menu",
-                MinHeight = 25,
-                Height = 25,
-                MinWidth = 0,
-                Padding = new Thickness(4, 1),
-                FontSize = 10.5,
-                HorizontalAlignment = HorizontalAlignment.Stretch
-            };
-            ToolTip.SetTip(menuBtn, "Set as Menu Sleep screen (replaces BOOX ads)");
-            menuBtn.Click += async (_, _) =>
-            {
-                if (!EnsureConnected()) return;
-                await Task.Run(() => _device.SetSleepWallpaper(_activeRoot!, wpFn, SleepWallpaperTarget.Menu), _appCts.Token);
-                ShowToast($"Set {wpFn} as Menu Sleep screen (replaces BOOX ads)");
-                await RefreshDeviceOnlyAsync();
-            };
-
-            var bookBtn = new Button
-            {
-                Classes = { item.IsActiveReaderSleep ? "primaryPillBtn" : "secondaryPillBtn" },
-                Content = item.IsActiveReaderSleep ? "Book ✓" : "Book",
-                MinHeight = 25,
-                Height = 25,
-                MinWidth = 0,
-                Padding = new Thickness(4, 1),
-                FontSize = 10.5,
-                HorizontalAlignment = HorizontalAlignment.Stretch
-            };
-            ToolTip.SetTip(bookBtn, "Set as In-Book Sleep screen (replaces cactuses)");
-            bookBtn.Click += async (_, _) =>
-            {
-                if (!EnsureConnected()) return;
-                await Task.Run(() => _device.SetSleepWallpaper(_activeRoot!, wpFn, SleepWallpaperTarget.Book), _appCts.Token);
-                ShowToast($"Set {wpFn} as Book Sleep screen (replaces cactuses)");
-                await RefreshDeviceOnlyAsync();
-            };
-
-            var remBtn = MakeRemoveBtn(width: 28, label: "✕");
-            Grid.SetColumn(menuBtn, 0);
-            Grid.SetColumn(bookBtn, 2);
-            Grid.SetColumn(remBtn, 4);
-            g.Children.Add(menuBtn);
-            g.Children.Add(bookBtn);
-            g.Children.Add(remBtn);
-            actionRow = g;
-        }
-        else if (item.Status == SyncItemStatus.DeviceOnly)
+        if (item.Status == SyncItemStatus.DeviceOnly && !isImageCard)
         {
             var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,5,28") };
             var pullBtn = new Button
@@ -5994,39 +5738,86 @@ public partial class MainWindow : Window
         }
 
         bool enabled = !_isTransferring;
-        int qCount = GetValidQueuedBookCount();
-        string tip = qCount > 0
-            ? $"Sync {qCount} earmarked book{(qCount == 1 ? "" : "s")} (+ images & enabled fonts) to your BOOX Picco."
-            : "Sync images & enabled fonts, and choose finished books to remove from your BOOX Picco.";
+        int queuedCount = GetQueuedNewBooksToSend().Count;
+        int updateCount = GetModifiedBooksToUpdate().Count;
+        int pendingImageCount = GetPendingImagesToSync().Count;
+        int pendingFontCount = ComputeAutoFontSyncOps().Count;
+        bool hasPendingSettings = _deviceSettingsCache.Pending is not null;
+        int totalBadgeOps = queuedCount + updateCount + (hasPendingSettings ? 1 : 0);
+
+        var extraParts = new List<string>();
+        if (pendingImageCount > 0) extraParts.Add($"{pendingImageCount} image{(pendingImageCount == 1 ? "" : "s")}");
+        if (pendingFontCount > 0) extraParts.Add($"{pendingFontCount} font{(pendingFontCount == 1 ? "" : "s")}");
+        if (hasPendingSettings) extraParts.Add("queued settings");
+        string mediaSuffix = extraParts.Count > 0 ? $" (+ {string.Join(", ", extraParts)})" : "";
+
+        string tip = (queuedCount, updateCount) switch
+        {
+            ( > 0, > 0) => $"Sync {queuedCount} queued book{(queuedCount == 1 ? "" : "s")} and update {updateCount} book{(updateCount == 1 ? "" : "s")} on your BOOX Picco{mediaSuffix}.",
+            ( > 0, 0) => $"Sync {queuedCount} queued book{(queuedCount == 1 ? "" : "s")}{mediaSuffix} to your BOOX Picco.",
+            (0, > 0) => $"Update {updateCount} book{(updateCount == 1 ? "" : "s")} on your BOOX Picco{mediaSuffix}.",
+            _ => extraParts.Count > 0
+                ? $"Sync {string.Join(", ", extraParts)} to your BOOX Picco, or choose books to remove."
+                : "Everything is up to date — open to remove books from your BOOX Picco."
+        };
 
         ApplyTransferBtn.IsEnabled = enabled;
-        ApplyTransferBtn.Content = qCount > 0 ? $"Sync Device ({qCount})" : "Sync Device";
+        ApplyTransferBtn.Content = totalBadgeOps > 0 ? $"Sync Device ({totalBadgeOps})" : "Sync Device";
         ToolTip.SetTip(ApplyTransferBtn, tip);
         if (TopbarSyncDeviceBtn is not null)
         {
             TopbarSyncDeviceBtn.IsEnabled = enabled;
-            TopbarSyncDeviceBtn.Content = qCount > 0 ? $"Sync Device ({qCount})" : "Sync Device";
+            TopbarSyncDeviceBtn.Content = totalBadgeOps > 0 ? $"Sync Device ({totalBadgeOps})" : "Sync Device";
             ToolTip.SetTip(TopbarSyncDeviceBtn, tip);
         }
         if (ColSyncNowBtn is not null)
             ColSyncNowBtn.IsEnabled = connected && enabled;
     }
 
-    private List<DeviceSyncItem> GetQueuedBooksToSend()
+    private List<DeviceSyncItem> GetQueuedNewBooksToSend()
     {
         var queuedStems = new HashSet<string>(_catalog.TransferQueueStems, StringComparer.OrdinalIgnoreCase);
         return _syncRoster
             .Where(i => i.Kind == SyncItemKind.Book &&
                         queuedStems.Contains(PocketLibraryService.SafeStem(i.Filename)) &&
-                        i.Status is SyncItemStatus.LibraryOnly or SyncItemStatus.Modified)
+                        i.Status == SyncItemStatus.LibraryOnly)
             .ToList();
+    }
+
+    private List<DeviceSyncItem> GetModifiedBooksToUpdate()
+    {
+        return _syncRoster
+            .Where(i => i.Kind == SyncItemKind.Book && i.Status == SyncItemStatus.Modified)
+            .ToList();
+    }
+
+    private List<DeviceSyncItem> GetPendingImagesToSync()
+    {
+        return _syncRoster
+            .Where(i => i.Kind == SyncItemKind.Wallpaper && i.Status is SyncItemStatus.LibraryOnly or SyncItemStatus.Modified)
+            .ToList();
+    }
+
+    private void UpdateSyncRemoveDropdownUi()
+    {
+        SyncRemoveListContainer.IsVisible = _syncRemoveDropdownOpen;
+        int selectedCount = _syncRemoveChecks.Count(x => x.Box.IsChecked == true);
+        SyncRemoveDropdownLabel.Text = selectedCount > 0 ? $"Remove books ({selectedCount} selected)" : "Remove books";
+        SyncRemoveChevron.Data = Geometry.Parse(_syncRemoveDropdownOpen ? "M6 9L12 15L18 9" : "M9 6L15 12L9 18");
+    }
+
+    private void OnToggleSyncRemoveDropdownClicked(object? sender, RoutedEventArgs e)
+    {
+        _syncRemoveDropdownOpen = !_syncRemoveDropdownOpen;
+        UpdateSyncRemoveDropdownUi();
     }
 
     private async void OnSyncDeviceClicked(object? sender, RoutedEventArgs e)
     {
         if (!EnsureConnected() || _isTransferring) return;
 
-        var queuedToSend = GetQueuedBooksToSend();
+        var queuedNew = GetQueuedNewBooksToSend();
+        var modifiedUpdates = GetModifiedBooksToUpdate();
         var existingDeviceBooks = _syncRoster
             .Where(i => i.Kind == SyncItemKind.Book && i.Status != SyncItemStatus.LibraryOnly)
             .OrderByDescending(i => i.ProgressPercent)
@@ -6039,27 +5830,132 @@ public partial class MainWindow : Window
             return;
         }
 
-        SyncModalQueueSummaryText.Text = queuedToSend.Count > 0
-            ? $"Sending {queuedToSend.Count} earmarked book{(queuedToSend.Count == 1 ? "" : "s")}: {string.Join(", ", queuedToSend.Select(b => b.DisplayName))} (+ images & enabled fonts)."
-            : "No new books queued to send — sync will update images & enabled fonts and clean up any books you check below.";
+        SyncModalSummaryPanel.Children.Clear();
+
+        var pendingImages = GetPendingImagesToSync();
+        var pendingFontOps = ComputeAutoFontSyncOps();
+
+        Grid MakeSummaryBullet(string text, string? tooltip = null)
+        {
+            var titleTb = new TextBlock
+            {
+                Text = text,
+                FontSize = 12,
+                Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                [Grid.ColumnProperty] = 1
+            };
+            ToolTip.SetTip(titleTb, tooltip ?? text);
+
+            return new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+                Margin = new Thickness(4, 0, 0, 0),
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = "•",
+                        FontSize = 12,
+                        Foreground = ResBrush("TextMutedBrush", "#A1A1AA"),
+                        Margin = new Thickness(0, 0, 7, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    },
+                    titleTb
+                }
+            };
+        }
+
+        void AddSummaryGroup(string heading, List<DeviceSyncItem> items)
+        {
+            var group = new StackPanel { Spacing = 4 };
+            group.Children.Add(new TextBlock
+            {
+                Text = heading,
+                FontSize = 12.5,
+                FontWeight = FontWeight.Bold,
+                Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA")
+            });
+            foreach (DeviceSyncItem book in items)
+                group.Children.Add(MakeSummaryBullet(book.DisplayName));
+            SyncModalSummaryPanel.Children.Add(group);
+        }
+
+        bool hasPendingSettings = _deviceSettingsCache.Pending is not null;
+        var extraBullets = new List<string>();
+        if (pendingImages.Count > 0 || pendingFontOps.Count > 0)
+        {
+            string? mediaBullet = (pendingImages.Count, pendingFontOps.Count) switch
+            {
+                ( > 0, > 0) => $"{pendingImages.Count} image{(pendingImages.Count == 1 ? "" : "s")} & {pendingFontOps.Count} font{(pendingFontOps.Count == 1 ? "" : "s")}",
+                ( > 0, 0) => $"{pendingImages.Count} image{(pendingImages.Count == 1 ? "" : "s")}",
+                (0, > 0) => $"{pendingFontOps.Count} font{(pendingFontOps.Count == 1 ? "" : "s")}",
+                _ => null
+            };
+            if (mediaBullet is not null) extraBullets.Add(mediaBullet);
+        }
+        if (hasPendingSettings)
+            extraBullets.Add("Reader & device settings");
+
+        if (queuedNew.Count > 0)
+            AddSummaryGroup($"Sending {queuedNew.Count} book{(queuedNew.Count == 1 ? "" : "s")}", queuedNew);
+        if (modifiedUpdates.Count > 0)
+            AddSummaryGroup($"Updating {modifiedUpdates.Count} book{(modifiedUpdates.Count == 1 ? "" : "s")}", modifiedUpdates);
+        if (extraBullets.Count > 0)
+        {
+            if (queuedNew.Count == 0 && modifiedUpdates.Count == 0)
+            {
+                var mediaGroup = new StackPanel { Spacing = 4 };
+                mediaGroup.Children.Add(new TextBlock
+                {
+                    Text = "Syncing",
+                    FontSize = 12.5,
+                    FontWeight = FontWeight.Bold,
+                    Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA")
+                });
+                foreach (string b in extraBullets)
+                    mediaGroup.Children.Add(MakeSummaryBullet(b));
+                SyncModalSummaryPanel.Children.Add(mediaGroup);
+            }
+            else
+            {
+                foreach (string b in extraBullets)
+                    SyncModalSummaryPanel.Children.Add(MakeSummaryBullet(b));
+            }
+        }
+        else if (queuedNew.Count == 0 && modifiedUpdates.Count == 0)
+        {
+            SyncModalSummaryPanel.Children.Add(new TextBlock
+            {
+                Text = "Everything is up to date",
+                FontSize = 12.5,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA")
+            });
+        }
 
         _syncRemoveChecks.Clear();
         SyncExistingBooksListPanel.Children.Clear();
         foreach (DeviceSyncItem book in existingDeviceBooks)
         {
             bool is100 = book.ProgressPercent >= 99.95;
+            bool isPendingRem = _library.IsBookPendingRemoval(_catalog, book.Filename);
             bool isDevOnly = book.Status == SyncItemStatus.DeviceOnly;
 
             var cb = new CheckBox
             {
-                IsChecked = is100,
+                IsChecked = is100 || isPendingRem,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            cb.IsCheckedChanged += (_, _) => UpdateSyncRemoveDropdownUi();
             _syncRemoveChecks.Add((book.Filename, cb, isDevOnly));
 
             string badgeText = is100
                 ? "100% · Finished"
-                : $"{book.ProgressPercent:0.#}%";
+                : isPendingRem
+                    ? $"{book.ProgressPercent:0.#}% · Marked to remove"
+                    : $"{book.ProgressPercent:0.#}%";
             string subNote = isDevOnly ? $"{badgeText} · will copy to Library first" : badgeText;
 
             var row = new Grid
@@ -6093,6 +5989,8 @@ public partial class MainWindow : Window
             SyncExistingBooksListPanel.Children.Add(row);
         }
 
+        _syncRemoveDropdownOpen = false;
+        UpdateSyncRemoveDropdownUi();
         SyncConfirmOverlay.IsVisible = true;
     }
 
@@ -6124,14 +6022,25 @@ public partial class MainWindow : Window
             ops.Add(new TransferOperation(SyncItemKind.Book, fn, TransferAction.RemoveFromDevice));
         }
 
-        // 2. Push ONLY earmarked books from Transfer Queue
-        var queuedBooks = GetQueuedBooksToSend();
+        // 2a. Push queued new books from Transfer Queue
+        var queuedNew = GetQueuedNewBooksToSend();
         var pushedStems = new List<string>();
-        foreach (DeviceSyncItem book in queuedBooks)
+        foreach (DeviceSyncItem book in queuedNew)
         {
-            TransferAction act = book.Status == SyncItemStatus.Modified ? TransferAction.UpdateOnDevice : TransferAction.Push;
-            ops.Add(new TransferOperation(SyncItemKind.Book, book.Filename, act));
+            if (removeFilenames.Contains(book.Filename)) continue;
+            ops.Add(new TransferOperation(SyncItemKind.Book, book.Filename, TransferAction.Push));
             pushedStems.Add(PocketLibraryService.SafeStem(book.Filename));
+        }
+
+        // 2b. Automatically update modified books already on the Picco (unless checked for removal)
+        var queuedStems = new HashSet<string>(_catalog.TransferQueueStems, StringComparer.OrdinalIgnoreCase);
+        foreach (DeviceSyncItem book in GetModifiedBooksToUpdate())
+        {
+            if (removeFilenames.Contains(book.Filename)) continue;
+            ops.Add(new TransferOperation(SyncItemKind.Book, book.Filename, TransferAction.UpdateOnDevice));
+            string stem = PocketLibraryService.SafeStem(book.Filename);
+            if (queuedStems.Contains(stem))
+                pushedStems.Add(stem);
         }
 
         // 3. Sync Library Images -> Device
@@ -6146,9 +6055,43 @@ public partial class MainWindow : Window
         // 4. Auto-sync enabled Settings fonts
         ops.AddRange(ComputeAutoFontSyncOps());
 
+        // 5. Apply any queued offline device & reader settings (#6)
+        bool appliedPendingSettings = false;
+        if (_deviceSettingsCache.Pending is PiccoSettingsBundle pendingSettings)
+        {
+            try
+            {
+                await Task.Run(() => _device.SaveSettings(_activeRoot!, pendingSettings), _appCts.Token);
+                _deviceSettingsCache = _library.ClearPendingDeviceSettings(_libraryRoot, pendingSettings);
+                appliedPendingSettings = true;
+            }
+            catch (Exception ex)
+            {
+                ShowToast($"Could not apply queued settings: {ex.Message}");
+            }
+        }
+
         if (ops.Count == 0)
         {
-            ShowToast("Nothing to sync — drag books to Transfer Queue to send them to your Picco.");
+            // Still run hygiene cleanup on stale recents if any exist
+            DeviceHygieneResult hygiene = await Task.Run(() => _device.CleanDeviceHygiene(_activeRoot!, invalidateLibraryIndex: false), _appCts.Token);
+            if (hygiene.PrunedRecentCount > 0 || hygiene.UpdatedRecentTitles > 0)
+            {
+                try { File.Delete(Path.Combine(_activeRoot!, ".onyx", "library.idx")); } catch { }
+            }
+            if (appliedPendingSettings || hygiene.PrunedRecentCount > 0 || hygiene.UpdatedRecentTitles > 0)
+            {
+                var msgs = new List<string>();
+                if (appliedPendingSettings) msgs.Add("applied queued settings");
+                if (hygiene.PrunedRecentCount > 0) msgs.Add($"cleaned {hygiene.PrunedRecentCount} stale recent");
+                if (hygiene.UpdatedRecentTitles > 0) msgs.Add($"refreshed {hygiene.UpdatedRecentTitles} title{(hygiene.UpdatedRecentTitles == 1 ? "" : "s")}");
+                ShowToast($"Device synced ✓ ({string.Join(", ", msgs)})");
+                await RefreshDeviceOnlyAsync();
+            }
+            else
+            {
+                ShowToast("Everything is up to date — no books queued or modified.");
+            }
             return;
         }
 
@@ -6157,6 +6100,11 @@ public partial class MainWindow : Window
         {
             _library.ClearQueuedStems(_libraryRoot, _catalog, pushedStems);
             RenderAllInMemoryViews();
+        }
+        else if (appliedPendingSettings)
+        {
+            RenderDeviceSettings();
+            UpdateTransferBar();
         }
     }
 
@@ -6318,8 +6266,6 @@ public partial class MainWindow : Window
             PiccoBookEntry? libMatch = _books.FirstOrDefault(b => string.Equals(b.Filename, book.Filename, StringComparison.OrdinalIgnoreCase));
             if (libMatch is not null)
                 OpenBookDetail(libMatch);
-            else
-                SwitchDeviceTab("books");
         };
         return btn;
     }
@@ -6407,71 +6353,99 @@ public partial class MainWindow : Window
         Grid.SetColumn(finBtn, 6);
         StatsKpiGrid.Children.Add(finBtn);
 
-        var devBooks = _devicePayload.Books;
-        if (devBooks.Count == 0)
+        string q = (DevSearchBox?.Text ?? "").Trim();
+
+        // 1. Books (horizontally scrollable lite row)
+        var devBookItems = _syncRoster
+            .Where(i => i.Kind == SyncItemKind.Book && i.Status != SyncItemStatus.LibraryOnly)
+            .Where(i => string.IsNullOrEmpty(q) ||
+                        i.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        i.Author.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        i.Filename.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(i => i.ProgressPercent)
+            .ThenBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (devBookItems.Count > 0)
         {
-            var syncBtn = new Button { Classes = { "primaryPillBtn" }, Content = "Sync Device", HorizontalAlignment = HorizontalAlignment.Center };
-            syncBtn.Click += OnSyncDeviceClicked;
-            DevHomeShelvesPanel.Children.Add(new Border
+            AddBookShelfRow(
+                DevHomeShelvesPanel,
+                "Books",
+                null,
+                null,
+                devBookItems.Select(BuildDeviceBookCard)
+            );
+        }
+        else
+        {
+            DevHomeShelvesPanel.Children.Add(new StackPanel
             {
-                Background = ResBrush("BgCardBrush", "#18181B"),
-                BorderBrush = ResBrush("BorderBrushToken", "#2A2F3E"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(24, 22),
-                Child = new StackPanel
+                Spacing = 8,
+                Children =
                 {
-                    Spacing = 10,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Children =
+                    new TextBlock { Text = "Books", FontSize = 15, FontWeight = FontWeight.Bold, Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA") },
+                    new Border
                     {
-                        new TextBlock { Text = "No books on your Picco yet", FontSize = 15, FontWeight = FontWeight.Bold, Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA"), HorizontalAlignment = HorizontalAlignment.Center },
-                        new TextBlock { Text = "Press Sync Device to copy your Library over.", FontSize = 12, Foreground = ResBrush("TextMutedBrush", "#A1A1AA"), TextAlignment = TextAlignment.Center },
-                        syncBtn
+                        Background = ResBrush("BgCardBrush", "#18181B"),
+                        BorderBrush = ResBrush("BorderBrushToken", "#2A2F3E"),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(18, 14),
+                        Child = new TextBlock
+                        {
+                            Text = string.IsNullOrEmpty(q) ? "No books on your Picco yet." : "No device books match your search.",
+                            FontSize = 12,
+                            Foreground = ResBrush("TextMutedBrush", "#A1A1AA")
+                        }
                     }
                 }
             });
-            return;
         }
 
-        // 1. In Progress (top shelf on Device Home)
-        var inProgress = devBooks
-            .Where(b => b.ProgressPercent > 0.01 && b.ProgressPercent < PocketLibraryService.FinishedThresholdPercent)
-            .OrderByDescending(b => b.ProgressPercent)
+        // 2. Images (horizontally scrollable lite row)
+        var devImageItems = _syncRoster
+            .Where(i => i.Kind == SyncItemKind.Wallpaper && i.Status != SyncItemStatus.LibraryOnly)
+            .Where(i => string.IsNullOrEmpty(q) ||
+                        i.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        i.Filename.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        AddBookShelfRow(
-            DevHomeShelvesPanel,
-            "In Progress",
-            "See all →",
-            () =>
-            {
-                _devSortMode = "progress";
-                _devSortAsc = false;
-                UpdateDevSortButtonVisuals();
-                SwitchDeviceTab("books");
-            },
-            inProgress.Select(b => BuildDeviceHomeCoverCard(b, showProgressOverlay: true))
-        );
 
-        // 2. Haven't Touched (exclusive to Device Home)
-        var untouched = devBooks
-            .Where(b => b.ProgressPercent <= 0.01)
-            .OrderByDescending(b => b.AddedUtc)
-            .ThenBy(b => b.Title, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        AddBookShelfRow(
-            DevHomeShelvesPanel,
-            "Haven't Touched",
-            "See all →",
-            () =>
+        if (devImageItems.Count > 0)
+        {
+            AddBookShelfRow(
+                DevHomeShelvesPanel,
+                "Images",
+                null,
+                null,
+                devImageItems.Select(BuildDeviceImageCard)
+            );
+        }
+        else
+        {
+            DevHomeShelvesPanel.Children.Add(new StackPanel
             {
-                _devSortMode = "progress";
-                _devSortAsc = true;
-                UpdateDevSortButtonVisuals();
-                SwitchDeviceTab("books");
-            },
-            untouched.Select(b => BuildDeviceHomeCoverCard(b, showProgressOverlay: false))
-        );
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = "Images", FontSize = 15, FontWeight = FontWeight.Bold, Foreground = ResBrush("TextPrimaryBrush", "#FAFAFA") },
+                    new Border
+                    {
+                        Background = ResBrush("BgCardBrush", "#18181B"),
+                        BorderBrush = ResBrush("BorderBrushToken", "#2A2F3E"),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(18, 14),
+                        Child = new TextBlock
+                        {
+                            Text = string.IsNullOrEmpty(q) ? "No images on your Picco yet." : "No device images match your search.",
+                            FontSize = 12,
+                            Foreground = ResBrush("TextMutedBrush", "#A1A1AA")
+                        }
+                    }
+                }
+            });
+        }
     }
 
     // --- Books Finished Modal (Latest Order) ---
@@ -6588,82 +6562,449 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void PopulateSleepPickerCombo(
-        ComboBox cb,
-        string defaultLabel,
-        string currentPath,
-        IReadOnlyList<PiccoWallpaperEntry> deviceWallpapers)
+    private void PopulateReaderFontCombo(string currentFontPath)
     {
-        cb.Items.Clear();
-        cb.Items.Add(new ComboBoxItem { Content = $"(Default — {defaultLabel})", Tag = "" });
+        if (SetReaderFontCombo is null) return;
+        SetReaderFontCombo.Items.Clear();
+        SetReaderFontCombo.Items.Add(new ComboBoxItem { Content = "(Built-in Default)", Tag = "" });
 
+        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int selectedIdx = 0;
-        bool matched = string.IsNullOrWhiteSpace(currentPath);
+        bool matched = string.IsNullOrWhiteSpace(currentFontPath);
 
-        foreach (PiccoWallpaperEntry w in deviceWallpapers)
+        void AddFont(string label, string filename)
         {
-            string devPath = $"/images/{w.Filename}";
-            string label = $"{Path.GetFileNameWithoutExtension(w.Filename)} (.opg)";
-            cb.Items.Add(new ComboBoxItem { Content = label, Tag = devPath });
-            if (!matched && string.Equals(currentPath, devPath, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(filename) || !seenFiles.Add(filename)) return;
+            string devPath = $"/fonts/{filename}";
+            SetReaderFontCombo.Items.Add(new ComboBoxItem { Content = label, Tag = devPath });
+            if (!matched && string.Equals(currentFontPath, devPath, StringComparison.OrdinalIgnoreCase))
             {
-                selectedIdx = cb.Items.Count - 1;
+                selectedIdx = SetReaderFontCombo.Items.Count - 1;
                 matched = true;
             }
         }
 
-        if (!matched && !string.IsNullOrWhiteSpace(currentPath))
+        foreach (BundledFontInfo bf in BundledFontsService.All)
+            if (IsBundledFontEnabled(bf)) AddFont($"{bf.DisplayName} (Bundled)", bf.Filename);
+        foreach (PiccoFontEntry cf in _customFonts)
+            AddFont($"{Path.GetFileNameWithoutExtension(cf.Filename)} (Library)", cf.Filename);
+        if (_devicePayload is not null)
+            foreach (PiccoFontEntry df in _devicePayload.DeviceFonts)
+                AddFont($"{Path.GetFileNameWithoutExtension(df.Filename)} (Picco)", df.Filename);
+
+        if (!matched && !string.IsNullOrWhiteSpace(currentFontPath))
         {
-            cb.Items.Add(new ComboBoxItem { Content = $"(Custom) {currentPath}", Tag = currentPath });
-            selectedIdx = cb.Items.Count - 1;
+            SetReaderFontCombo.Items.Add(new ComboBoxItem { Content = currentFontPath, Tag = currentFontPath });
+            selectedIdx = SetReaderFontCombo.Items.Count - 1;
         }
 
-        cb.SelectedIndex = selectedIdx;
+        SetReaderFontCombo.SelectedIndex = selectedIdx;
+    }
+
+    private void RenderVaultSummary()
+    {
+        if (VaultSummaryText is null) return;
+        var summary = _library.GetReadingVaultSummary(_libraryRoot);
+        if (!summary.HasSummary && summary.BookProgressCount == 0)
+        {
+            VaultSummaryText.Text = IsDeviceConnected
+                ? "No backup yet — click Backup Now to save your streak and progress."
+                : "No backup yet — connect your Picco to back up streaks and progress.";
+        }
+        else
+        {
+            string whenStr = summary.LastBackupUtc is DateTime dt
+                ? dt.ToLocalTime().ToString("MMM d, h:mm tt")
+                : "backed up";
+            VaultSummaryText.Text = $"Last backup: {whenStr} · {summary.StreakDays}d streak · {summary.TotalPageTurns} turns · {summary.BookProgressCount} book{(summary.BookProgressCount == 1 ? "" : "s")}";
+        }
+        if (VaultBackupNowBtn is not null) VaultBackupNowBtn.IsEnabled = IsDeviceConnected;
+        if (VaultRestoreBtn is not null) VaultRestoreBtn.IsEnabled = IsDeviceConnected && (summary.HasSummary || summary.BookProgressCount > 0);
+    }
+
+    private async void OnBackupVaultNowClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!EnsureConnected()) return;
+        await Task.Run(() =>
+        {
+            _library.SyncAllReadingProgressFromDevice(_activeRoot!, _libraryRoot, _device);
+            _library.BackupReadingVaultFromDevice(_activeRoot!, _libraryRoot, _device);
+        }, _appCts.Token);
+        RenderVaultSummary();
+        ShowToast("Backed up reading streak & progress to Vault ✓");
+    }
+
+    private async void OnRestoreVaultClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!EnsureConnected()) return;
+        var res = await Task.Run(() => _library.RestoreReadingVaultToDevice(_libraryRoot, _activeRoot!, _device), _appCts.Token);
+        ShowToast($"Restored Vault ✓ ({res.RestoredBooks} book{(res.RestoredBooks == 1 ? "" : "s")}, {res.RestoredDailyFiles} week{(res.RestoredDailyFiles == 1 ? "" : "s")})");
+        await RefreshDeviceOnlyAsync();
     }
 
     private void RenderDeviceSettings()
     {
-        if (_devicePayload?.Settings is not PiccoSettingsBundle b) return;
-        IReadOnlyList<PiccoWallpaperEntry> deviceWps = _devicePayload.Wallpapers;
-        SetSleepModeCombo.SelectedIndex = Math.Clamp(b.SleepScreenCoverMode, 0, 1);
-        PopulateSleepPickerCombo(SetMenuSleepCombo, "BOOX Ads", b.SleepWallpaperPath, deviceWps);
-        PopulateSleepPickerCombo(SetReaderSleepCombo, "Cactuses / Cover", b.ReaderSleepWallpaperPath, deviceWps);
-        PopulateSleepPickerCombo(SetPowerOffCombo, "System Default", b.PowerOffWallpaperPath, deviceWps);
-        SetRefreshBox.Text = b.RefreshFrequency.ToString();
-        SetTimeoutBox.Text = b.SleepTimeout.ToString();
-        SetShowTitleCheck.IsChecked = b.StatusBarTitle != 0;
-        SetHideBattCheck.IsChecked = b.HideBatteryPercentage != 0;
+        PiccoSettingsBundle b = _deviceSettingsCache.Pending
+            ?? (IsDeviceConnected && _devicePayload is not null ? _devicePayload.Settings : _deviceSettingsCache.LastKnown)
+            ?? new PiccoSettingsBundle();
 
-        SetFontSizeBox.Text = b.FontSize.ToString();
-        SetEmboldenBox.Text = b.EmboldenLevel.ToString();
-        SetLineHeightBox.Text = b.LineHeight.ToString();
-        SetMarginBox.Text = b.ScreenMargin.ToString();
-        SetTouchTurnCheck.IsChecked = b.TouchPageTurn;
-        SetNightModeCheck.IsChecked = b.NightMode;
+        var combinedWps = new List<PiccoWallpaperEntry>();
+        var seenWp = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_devicePayload is not null)
+            foreach (var w in _devicePayload.Wallpapers)
+                if (seenWp.Add(w.Filename)) combinedWps.Add(w);
+        foreach (var w in _wallpapers)
+            if (seenWp.Add(w.Filename)) combinedWps.Add(w);
+
+        _suppressReaderStudioEvents = true;
+        try
+        {
+            PopulateReaderFontCombo(b.CustomFontPath);
+            SetFontSizeSlider.Value = Math.Clamp(b.FontSize, 12, 32);
+            SetEmboldenSlider.Value = Math.Clamp(b.EmboldenLevel, 0, 5);
+            SetLineHeightSlider.Value = Math.Clamp(b.LineHeight, 0, 5);
+            SetParaSpacingSlider.Value = Math.Clamp(b.ParagraphSpacing, 0, 5);
+            SetMarginSlider.Value = Math.Clamp(b.ScreenMargin, 0, 5);
+            SetFontSizeValText.Text = ((int)Math.Round(SetFontSizeSlider.Value)).ToString();
+            SetEmboldenValText.Text = ((int)Math.Round(SetEmboldenSlider.Value)).ToString();
+            SetLineHeightValText.Text = ((int)Math.Round(SetLineHeightSlider.Value)).ToString();
+            SetParaSpacingValText.Text = ((int)Math.Round(SetParaSpacingSlider.Value)).ToString();
+            SetMarginValText.Text = ((int)Math.Round(SetMarginSlider.Value)).ToString();
+
+            SetIndentCheck.IsChecked = b.IndentEnabled;
+            SetHyphenCheck.IsChecked = b.HyphenationEnabled;
+            SetTouchTurnCheck.IsChecked = b.TouchPageTurn;
+            SetNightModeCheck.IsChecked = b.NightMode;
+            SetReaderStatusBarCheck.IsChecked = b.EnableReaderStatusBar;
+            SetAntiAliasCheck.IsChecked = b.TextAntiAliasing;
+        }
+        finally
+        {
+            _suppressReaderStudioEvents = false;
+        }
+
+        string saveLabel = IsDeviceConnected ? "Save Settings to Picco" : "Queue Settings for Next Sync";
+        if (SaveDeviceSettingsBtn is not null)
+        {
+            SaveDeviceSettingsBtn.IsEnabled = true;
+            SaveDeviceSettingsBtn.Content = saveLabel;
+        }
+        if (SaveDeviceSettingsTocBtn is not null)
+        {
+            SaveDeviceSettingsTocBtn.IsEnabled = true;
+            SaveDeviceSettingsTocBtn.Content = saveLabel;
+        }
+        if (PendingSettingsBadge is not null)
+            PendingSettingsBadge.IsVisible = _deviceSettingsCache.Pending is not null;
+
+        RenderVaultSummary();
+        RenderReaderStudioPreview();
+    }
+
+    private PiccoSettingsBundle BuildSettingsBundleFromUi()
+    {
+        PiccoSettingsBundle seed = _deviceSettingsCache.Pending
+            ?? (IsDeviceConnected && _devicePayload is not null ? _devicePayload.Settings : _deviceSettingsCache.LastKnown)
+            ?? new PiccoSettingsBundle();
+
+        return new PiccoSettingsBundle
+        {
+            SleepScreenCoverMode = seed.SleepScreenCoverMode,
+            SleepWallpaperPath = seed.SleepWallpaperPath,
+            ReaderSleepWallpaperPath = seed.ReaderSleepWallpaperPath,
+            PowerOffWallpaperPath = seed.PowerOffWallpaperPath,
+            RefreshFrequency = seed.RefreshFrequency,
+            SleepTimeout = seed.SleepTimeout,
+            StatusBarTitle = seed.StatusBarTitle,
+            HideBatteryPercentage = seed.HideBatteryPercentage,
+            StatusBarBattery = seed.StatusBarBattery,
+            StatusBarBookProgressPercentage = seed.StatusBarBookProgressPercentage,
+            StatusBarChapterPageCount = seed.StatusBarChapterPageCount,
+            StatusBarProgressBar = seed.StatusBarProgressBar,
+            FontSize = (int)Math.Round(SetFontSizeSlider.Value),
+            EmboldenLevel = (int)Math.Round(SetEmboldenSlider.Value),
+            LineHeight = (int)Math.Round(SetLineHeightSlider.Value),
+            ParagraphSpacing = (int)Math.Round(SetParaSpacingSlider.Value),
+            ParagraphAlignment = seed.ParagraphAlignment,
+            ScreenMargin = (int)Math.Round(SetMarginSlider.Value),
+            IndentEnabled = SetIndentCheck.IsChecked ?? true,
+            HyphenationEnabled = SetHyphenCheck.IsChecked ?? true,
+            TouchPageTurn = SetTouchTurnCheck.IsChecked ?? true,
+            NightMode = SetNightModeCheck.IsChecked ?? false,
+            EnableReaderStatusBar = SetReaderStatusBarCheck.IsChecked ?? true,
+            TextAntiAliasing = SetAntiAliasCheck.IsChecked ?? false,
+            CustomFontPath = SetReaderFontCombo is not null ? ComboTag(SetReaderFontCombo, "") : seed.CustomFontPath
+        };
+    }
+
+    private void OnReaderPresetClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string preset }) return;
+        _suppressReaderStudioEvents = true;
+        try
+        {
+            switch (preset)
+            {
+                case "daylight":
+                    SetFontSizeSlider.Value = 19;
+                    SetEmboldenSlider.Value = 2;
+                    SetLineHeightSlider.Value = 2;
+                    SetParaSpacingSlider.Value = 2;
+                    SetMarginSlider.Value = 2;
+                    SetIndentCheck.IsChecked = true;
+                    SetNightModeCheck.IsChecked = false;
+                    SetReaderStatusBarCheck.IsChecked = true;
+                    SetAntiAliasCheck.IsChecked = false;
+                    break;
+                case "bedtime":
+                    SetFontSizeSlider.Value = 21;
+                    SetEmboldenSlider.Value = 1;
+                    SetLineHeightSlider.Value = 3;
+                    SetParaSpacingSlider.Value = 2;
+                    SetMarginSlider.Value = 3;
+                    SetIndentCheck.IsChecked = true;
+                    SetNightModeCheck.IsChecked = true;
+                    SetReaderStatusBarCheck.IsChecked = true;
+                    break;
+                case "compact":
+                    SetFontSizeSlider.Value = 16;
+                    SetEmboldenSlider.Value = 2;
+                    SetLineHeightSlider.Value = 1;
+                    SetParaSpacingSlider.Value = 1;
+                    SetMarginSlider.Value = 1;
+                    SetIndentCheck.IsChecked = true;
+                    SetNightModeCheck.IsChecked = false;
+                    SetReaderStatusBarCheck.IsChecked = true;
+                    break;
+                case "relaxed":
+                    SetFontSizeSlider.Value = 24;
+                    SetEmboldenSlider.Value = 2;
+                    SetLineHeightSlider.Value = 4;
+                    SetParaSpacingSlider.Value = 3;
+                    SetMarginSlider.Value = 3;
+                    SetIndentCheck.IsChecked = false;
+                    SetNightModeCheck.IsChecked = false;
+                    SetReaderStatusBarCheck.IsChecked = true;
+                    break;
+                case "focus":
+                    SetFontSizeSlider.Value = 20;
+                    SetEmboldenSlider.Value = 2;
+                    SetLineHeightSlider.Value = 3;
+                    SetParaSpacingSlider.Value = 2;
+                    SetMarginSlider.Value = 3;
+                    SetIndentCheck.IsChecked = true;
+                    SetNightModeCheck.IsChecked = false;
+                    SetReaderStatusBarCheck.IsChecked = false;
+                    break;
+            }
+            SetFontSizeValText.Text = ((int)Math.Round(SetFontSizeSlider.Value)).ToString();
+            SetEmboldenValText.Text = ((int)Math.Round(SetEmboldenSlider.Value)).ToString();
+            SetLineHeightValText.Text = ((int)Math.Round(SetLineHeightSlider.Value)).ToString();
+            SetParaSpacingValText.Text = ((int)Math.Round(SetParaSpacingSlider.Value)).ToString();
+            SetMarginValText.Text = ((int)Math.Round(SetMarginSlider.Value)).ToString();
+        }
+        finally
+        {
+            _suppressReaderStudioEvents = false;
+        }
+        RenderReaderStudioPreview();
+    }
+
+    private void OnReaderStudioSliderChanged(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (SetFontSizeValText is null || SetEmboldenValText is null || SetLineHeightValText is null || SetParaSpacingValText is null || SetMarginValText is null)
+            return;
+        SetFontSizeValText.Text = ((int)Math.Round(SetFontSizeSlider.Value)).ToString();
+        SetEmboldenValText.Text = ((int)Math.Round(SetEmboldenSlider.Value)).ToString();
+        SetLineHeightValText.Text = ((int)Math.Round(SetLineHeightSlider.Value)).ToString();
+        SetParaSpacingValText.Text = ((int)Math.Round(SetParaSpacingSlider.Value)).ToString();
+        SetMarginValText.Text = ((int)Math.Round(SetMarginSlider.Value)).ToString();
+        if (!_suppressReaderStudioEvents)
+            RenderReaderStudioPreview();
+    }
+
+    private void OnReaderStudioControlChanged(object? sender, RoutedEventArgs e)
+    {
+        if (!_suppressReaderStudioEvents)
+            RenderReaderStudioPreview();
+    }
+
+    private SKTypeface ResolvePreviewTypeface(string customFontPath)
+    {
+        string key = customFontPath ?? "";
+        if (_readerPreviewTypefaces.TryGetValue(key, out SKTypeface? cached))
+            return cached;
+
+        SKTypeface? tf = null;
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            string leaf = Path.GetFileName(key.Replace('/', Path.DirectorySeparatorChar));
+            string libFont = Path.Combine(_libraryRoot, "fonts", leaf);
+            if (File.Exists(libFont))
+                tf = SKTypeface.FromFile(libFont);
+
+            if (tf is null)
+            {
+                var bundled = BundledFontsService.All.FirstOrDefault(f => string.Equals(f.Filename, leaf, StringComparison.OrdinalIgnoreCase));
+                if (bundled is not null)
+                {
+                    try
+                    {
+                        byte[] data = BundledFontsService.LoadFontBytes(bundled);
+                        tf = SKTypeface.FromData(SKData.CreateCopy(data));
+                    }
+                    catch { }
+                }
+            }
+
+            if (tf is null && !string.IsNullOrWhiteSpace(_activeRoot))
+            {
+                string devFont = Path.Combine(_activeRoot, "fonts", leaf);
+                if (File.Exists(devFont))
+                    tf = SKTypeface.FromFile(devFont);
+            }
+        }
+
+        tf ??= SKTypeface.FromFamilyName("Georgia") ?? SKTypeface.Default;
+        _readerPreviewTypefaces[key] = tf;
+        return tf;
+    }
+
+    private void RenderReaderStudioPreview()
+    {
+        if (ReaderPreviewImage is null || SetFontSizeSlider is null) return;
+        PiccoSettingsBundle b = BuildSettingsBundleFromUi();
+
+        const int W = 480;
+        const int H = 800;
+        using var bmp = new SKBitmap(W, H, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bmp);
+
+        SKColor bg = b.NightMode ? new SKColor(0x14, 0x15, 0x17) : new SKColor(0xF4, 0xF3, 0xEE);
+        SKColor fg = b.NightMode ? new SKColor(0xEA, 0xEA, 0xEA) : new SKColor(0x1A, 0x1A, 0x1A);
+        SKColor muted = b.NightMode ? new SKColor(0x9E, 0xA0, 0xA6) : new SKColor(0x5B, 0x5E, 0x64);
+        canvas.Clear(bg);
+
+        float marginX = 18f + (Math.Clamp(b.ScreenMargin, 0, 5) * 9.5f);
+        float marginTop = 26f + (Math.Clamp(b.ScreenMargin, 0, 5) * 6f);
+        float statusReserve = b.EnableReaderStatusBar ? 58f : 24f;
+        float contentW = W - (marginX * 2f);
+        float maxY = H - statusReserve;
+
+        float fontSize = Math.Clamp(b.FontSize, 12, 32) * 1.18f;
+        float lineMult = 1.15f + (Math.Clamp(b.LineHeight, 0, 5) * 0.145f);
+        float lineStep = fontSize * lineMult;
+        float paraGap = 4f + (Math.Clamp(b.ParagraphSpacing, 0, 5) * 5.0f);
+        float indent = b.IndentEnabled ? fontSize * 1.8f : 0f;
+
+        SKTypeface tf = ResolvePreviewTypeface(b.CustomFontPath);
+        using var textPaint = new SKPaint
+        {
+            Typeface = tf,
+            TextSize = fontSize,
+            Color = fg,
+            IsAntialias = b.TextAntiAliasing || true,
+            FakeBoldText = b.EmboldenLevel >= 3
+        };
+        if (b.EmboldenLevel >= 2)
+        {
+            textPaint.Style = SKPaintStyle.StrokeAndFill;
+            textPaint.StrokeWidth = (b.EmboldenLevel - 1) * 0.28f;
+        }
+
+        string[] paragraphs =
+        {
+            "There are at least two kinds of games. One could be called finite, the other infinite. A finite game is played for the purpose of winning, an infinite game for the purpose of continuing the play.",
+            "If the rules of a finite game are fixed in advance, no one can play who does not agree to them. In infinite play, the rules change precisely so that play does not end.",
+            "On a crisp pocket screen, comfortable margins, steady line height, and a typeface you love let every sentence breathe without tiring your eyes."
+        };
+
+        float y = marginTop + fontSize;
+        foreach (string para in paragraphs)
+        {
+            string[] words = para.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            float lineX = indent;
+            var lineSb = new System.Text.StringBuilder();
+
+            for (int wi = 0; wi < words.Length; wi++)
+            {
+                string candidate = lineSb.Length == 0 ? words[wi] : $"{lineSb} {words[wi]}";
+                float maxLineW = contentW - lineX;
+                if (textPaint.MeasureText(candidate) > maxLineW && lineSb.Length > 0)
+                {
+                    if (y > maxY) break;
+                    canvas.DrawText(lineSb.ToString(), marginX + lineX, y, textPaint);
+                    y += lineStep;
+                    lineSb.Clear();
+                    lineSb.Append(words[wi]);
+                    lineX = 0f;
+                }
+                else
+                {
+                    lineSb.Clear();
+                    lineSb.Append(candidate);
+                }
+            }
+
+            if (lineSb.Length > 0 && y <= maxY)
+            {
+                canvas.DrawText(lineSb.ToString(), marginX + lineX, y, textPaint);
+                y += lineStep;
+            }
+            y += paraGap;
+            if (y > maxY) break;
+        }
+
+        if (b.EnableReaderStatusBar)
+        {
+            float barY = H - 30f;
+            using var linePaint = new SKPaint { Color = muted.WithAlpha(85), StrokeWidth = 2f, IsAntialias = true };
+            using var fillLinePaint = new SKPaint { Color = fg, StrokeWidth = 2.5f, IsAntialias = true };
+            canvas.DrawLine(marginX, H - 52f, W - marginX, H - 52f, linePaint);
+            canvas.DrawLine(marginX, H - 52f, marginX + (contentW * 0.24f), H - 52f, fillLinePaint);
+
+            using var barTextPaint = new SKPaint
+            {
+                Typeface = SKTypeface.Default,
+                TextSize = 16f,
+                Color = muted,
+                IsAntialias = true
+            };
+            if (b.StatusBarTitle != 0)
+                canvas.DrawText("Finite and Infinite Games", marginX, barY, barTextPaint);
+
+            string rightText = b.HideBatteryPercentage != 0 ? "9.1%" : "9.1%  84%";
+            float rw = barTextPaint.MeasureText(rightText);
+            canvas.DrawText(rightText, W - marginX - rw - 32f, barY, barTextPaint);
+
+            using var battStroke = new SKPaint { Color = muted, Style = SKPaintStyle.Stroke, StrokeWidth = 1.6f, IsAntialias = true };
+            using var battFill = new SKPaint { Color = muted, Style = SKPaintStyle.Fill, IsAntialias = true };
+            float bx = W - marginX - 24f;
+            canvas.DrawRect(bx, barY - 12f, 20f, 12f, battStroke);
+            canvas.DrawRect(bx + 20f, barY - 8.5f, 2.5f, 5f, battFill);
+            canvas.DrawRect(bx + 2.5f, barY - 9.5f, 13f, 7f, battFill);
+        }
+
+        using SKImage img = SKImage.FromBitmap(bmp);
+        using SKData encoded = img.Encode(SKEncodedImageFormat.Png, 100);
+        ReaderPreviewImage.Source = PngBytesToBitmap(encoded.ToArray());
     }
 
     private async void OnSaveSettingsClicked(object? sender, RoutedEventArgs e)
     {
-        if (!EnsureConnected()) return;
-        var b = new PiccoSettingsBundle
+        PiccoSettingsBundle b = BuildSettingsBundleFromUi();
+        if (IsDeviceConnected && !string.IsNullOrWhiteSpace(_activeRoot))
         {
-            SleepScreenCoverMode = Math.Max(0, SetSleepModeCombo.SelectedIndex),
-            SleepWallpaperPath = ComboTag(SetMenuSleepCombo, ""),
-            ReaderSleepWallpaperPath = ComboTag(SetReaderSleepCombo, ""),
-            PowerOffWallpaperPath = ComboTag(SetPowerOffCombo, ""),
-            RefreshFrequency = int.TryParse(SetRefreshBox.Text, out int rf) ? rf : 3,
-            SleepTimeout = int.TryParse(SetTimeoutBox.Text, out int st) ? st : 2,
-            StatusBarTitle = (SetShowTitleCheck.IsChecked ?? true) ? 1 : 0,
-            HideBatteryPercentage = (SetHideBattCheck.IsChecked ?? true) ? 1 : 0,
-            FontSize = int.TryParse(SetFontSizeBox.Text, out int fs) ? fs : 19,
-            EmboldenLevel = int.TryParse(SetEmboldenBox.Text, out int eb) ? eb : 2,
-            LineHeight = int.TryParse(SetLineHeightBox.Text, out int lh) ? lh : 2,
-            ScreenMargin = int.TryParse(SetMarginBox.Text, out int sm) ? sm : 2,
-            TouchPageTurn = SetTouchTurnCheck.IsChecked ?? true,
-            NightMode = SetNightModeCheck.IsChecked ?? false,
-        };
-        await Task.Run(() => _device.SaveSettings(_activeRoot!, b), _appCts.Token);
-        ShowToast("Saved device & reader settings to Picco");
-        await RefreshDeviceOnlyAsync();
+            await Task.Run(() => _device.SaveSettings(_activeRoot, b), _appCts.Token);
+            _deviceSettingsCache = _library.ClearPendingDeviceSettings(_libraryRoot, b);
+            ShowToast("Saved device & reader settings to Picco");
+            await RefreshDeviceOnlyAsync();
+        }
+        else
+        {
+            _deviceSettingsCache = _library.QueuePendingDeviceSettings(_libraryRoot, b);
+            RenderDeviceSettings();
+            ShowToast("Settings queued — will apply automatically on next Sync");
+        }
     }
 }

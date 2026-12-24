@@ -70,8 +70,11 @@ public enum SleepWallpaperTarget
     Menu,
     Book,
     Both,
-    PowerOff
+    PowerOff,
+    SleepAndPowerOff
 }
+
+public sealed record DeviceHygieneResult(int PrunedRecentCount, int UpdatedRecentTitles, bool InvalidatedIndex);
 
 public sealed class PiccoSettingsBundle
 {
@@ -83,13 +86,24 @@ public sealed class PiccoSettingsBundle
     public int SleepTimeout { get; set; } = 2;
     public int StatusBarTitle { get; set; } = 1;
     public int HideBatteryPercentage { get; set; } = 1;
+    public int StatusBarBattery { get; set; } = 1;
+    public int StatusBarBookProgressPercentage { get; set; } = 1;
+    public int StatusBarChapterPageCount { get; set; } = 1;
+    public int StatusBarProgressBar { get; set; } = 2;
 
     public int FontSize { get; set; } = 19;
     public int EmboldenLevel { get; set; } = 2;
     public int LineHeight { get; set; } = 2;
+    public int ParagraphSpacing { get; set; } = 2;
+    public int ParagraphAlignment { get; set; }
     public int ScreenMargin { get; set; } = 2;
+    public bool HyphenationEnabled { get; set; } = true;
+    public bool TextAntiAliasing { get; set; }
+    public bool IndentEnabled { get; set; } = true;
+    public bool EnableReaderStatusBar { get; set; } = true;
     public bool TouchPageTurn { get; set; } = true;
     public bool NightMode { get; set; }
+    public string CustomFontPath { get; set; } = "";
 }
 
 public sealed record PiccoDevicePayload(
@@ -809,19 +823,47 @@ public sealed class PiccoDeviceService
             case SleepWallpaperTarget.PowerOff:
                 cur.PowerOffWallpaperPath = devPath;
                 break;
+            case SleepWallpaperTarget.SleepAndPowerOff:
+                cur.SleepWallpaperPath = devPath;
+                cur.PowerOffWallpaperPath = devPath;
+                cur.ReaderSleepWallpaperPath = "";
+                cur.SleepScreenCoverMode = 1;
+                break;
         }
         SaveSettings(root, cur);
     }
 
     public void SetActiveSleepWallpaper(string root, string filename)
-        => SetSleepWallpaper(root, filename, SleepWallpaperTarget.Both);
+        => SetSleepWallpaper(root, filename, SleepWallpaperTarget.SleepAndPowerOff);
+
+    public void MarkGalleryScanDirty(string root)
+    {
+        try
+        {
+            MergeJsonWithBak(Path.Combine(root, ".onyx", "settings.json"), obj =>
+            {
+                obj["galleryScanStatus"] = new JsonObject
+                {
+                    ["mediaType"] = 1,
+                    ["status"] = 2
+                };
+            });
+        }
+        catch
+        {
+            // Non-fatal
+        }
+    }
 
     public void UpdateBookMetadata(string root, string filename, string title, string author)
     {
         string bookPath = Path.Combine(root, "books", Path.GetFileName(filename));
-        if (!bookPath.EndsWith(".epub", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Metadata editing is only supported for EPUB files.");
-        PiccoFormatsService.UpdateEpubCoverAndMeta(bookPath, title: title, author: author);
+        if (bookPath.EndsWith(".epub", StringComparison.OrdinalIgnoreCase))
+            PiccoFormatsService.UpdateEpubCoverAndMeta(bookPath, title: title, author: author);
+        else if (bookPath.EndsWith(".opub", StringComparison.OrdinalIgnoreCase))
+            OpubConverterService.UpdateOpubMetadata(bookPath, title, author);
+        else
+            throw new InvalidOperationException("Metadata editing is supported for EPUB and OPUB files.");
     }
 
     public void DeleteBook(string root, string filename)
@@ -1105,7 +1147,7 @@ public sealed class PiccoDeviceService
 
         if (setAsSleep)
         {
-            SetSleepWallpaper(root, outName, SleepWallpaperTarget.Both);
+            SetSleepWallpaper(root, outName, SleepWallpaperTarget.SleepAndPowerOff);
         }
         return outName;
     }
@@ -1356,6 +1398,10 @@ public sealed class PiccoDeviceService
                 if (r.TryGetProperty("sleepTimeout", out var v4)) b.SleepTimeout = v4.GetInt32();
                 if (r.TryGetProperty("statusBarTitle", out var v5)) b.StatusBarTitle = v5.GetInt32();
                 if (r.TryGetProperty("hideBatteryPercentage", out var v6)) b.HideBatteryPercentage = v6.GetInt32();
+                if (r.TryGetProperty("statusBarBattery", out var v7)) b.StatusBarBattery = v7.GetInt32();
+                if (r.TryGetProperty("statusBarBookProgressPercentage", out var v8)) b.StatusBarBookProgressPercentage = v8.GetInt32();
+                if (r.TryGetProperty("statusBarChapterPageCount", out var v9)) b.StatusBarChapterPageCount = v9.GetInt32();
+                if (r.TryGetProperty("statusBarProgressBar", out var v10)) b.StatusBarProgressBar = v10.GetInt32();
             }
             catch { }
         }
@@ -1370,9 +1416,22 @@ public sealed class PiccoDeviceService
                 if (r.TryGetProperty("fontSize", out var v)) b.FontSize = v.GetInt32();
                 if (r.TryGetProperty("emboldenLevel", out var v2)) b.EmboldenLevel = v2.GetInt32();
                 if (r.TryGetProperty("lineHeight", out var v3)) b.LineHeight = v3.GetInt32();
+                if (r.TryGetProperty("paragraphSpacing", out var vps)) b.ParagraphSpacing = vps.GetInt32();
+                if (r.TryGetProperty("paragraphAlignment", out var vpa)) b.ParagraphAlignment = vpa.GetInt32();
                 if (r.TryGetProperty("screenMargin", out var v4)) b.ScreenMargin = v4.GetInt32();
+                if (r.TryGetProperty("hyphenationEnabled", out var vh))
+                    b.HyphenationEnabled = vh.ValueKind == JsonValueKind.Number ? vh.GetInt32() != 0 : vh.GetBoolean();
+                if (r.TryGetProperty("textAntiAliasing", out var vaa))
+                    b.TextAntiAliasing = vaa.ValueKind == JsonValueKind.Number ? vaa.GetInt32() != 0 : vaa.GetBoolean();
+                if (r.TryGetProperty("indentEnabled", out var vi)) b.IndentEnabled = vi.GetBoolean();
+                if (r.TryGetProperty("enableReaderStatusBar", out var vrs)) b.EnableReaderStatusBar = vrs.GetBoolean();
                 if (r.TryGetProperty("touchPageTurn", out var v5)) b.TouchPageTurn = v5.GetBoolean();
                 if (r.TryGetProperty("nightMode", out var v6)) b.NightMode = v6.GetBoolean();
+                if (r.TryGetProperty("customFont", out var cf) && cf.ValueKind == JsonValueKind.Object &&
+                    cf.TryGetProperty("path", out var cfp) && cfp.ValueKind == JsonValueKind.String)
+                {
+                    b.CustomFontPath = cfp.GetString() ?? "";
+                }
             }
             catch { }
         }
@@ -1405,10 +1464,20 @@ public sealed class PiccoDeviceService
             obj["sleepWallpaperPath"] = b.SleepWallpaperPath;
             obj["readerSleepWallpaperPath"] = b.ReaderSleepWallpaperPath;
             obj["powerOffWallpaperPath"] = b.PowerOffWallpaperPath;
+            if (!string.IsNullOrWhiteSpace(b.SleepWallpaperPath) ||
+                !string.IsNullOrWhiteSpace(b.ReaderSleepWallpaperPath) ||
+                !string.IsNullOrWhiteSpace(b.PowerOffWallpaperPath))
+            {
+                obj["wallUploadPending"] = 1;
+            }
             obj["refreshFrequency"] = b.RefreshFrequency;
             obj["sleepTimeout"] = b.SleepTimeout;
             obj["statusBarTitle"] = b.StatusBarTitle;
             obj["hideBatteryPercentage"] = b.HideBatteryPercentage;
+            obj["statusBarBattery"] = b.StatusBarBattery;
+            obj["statusBarBookProgressPercentage"] = b.StatusBarBookProgressPercentage;
+            obj["statusBarChapterPageCount"] = b.StatusBarChapterPageCount;
+            obj["statusBarProgressBar"] = b.StatusBarProgressBar;
         });
 
         MergeJsonWithBak(Path.Combine(FindUserDir(root), "local", "reader_config.json"), obj =>
@@ -1416,9 +1485,253 @@ public sealed class PiccoDeviceService
             obj["fontSize"] = b.FontSize;
             obj["emboldenLevel"] = b.EmboldenLevel;
             obj["lineHeight"] = b.LineHeight;
+            obj["paragraphSpacing"] = b.ParagraphSpacing;
+            obj["paragraphAlignment"] = b.ParagraphAlignment;
             obj["screenMargin"] = b.ScreenMargin;
+            obj["hyphenationEnabled"] = b.HyphenationEnabled ? 1 : 0;
+            obj["textAntiAliasing"] = b.TextAntiAliasing ? 1 : 0;
+            obj["indentEnabled"] = b.IndentEnabled;
+            obj["enableReaderStatusBar"] = b.EnableReaderStatusBar;
             obj["touchPageTurn"] = b.TouchPageTurn;
             obj["nightMode"] = b.NightMode;
+
+            JsonObject cf = obj["customFont"]?.AsObject() ?? new JsonObject();
+            string fp = b.CustomFontPath ?? "";
+            cf["path"] = fp;
+            cf["builtInName"] = string.IsNullOrEmpty(fp) ? "" : Path.GetFileNameWithoutExtension(fp);
+            cf["source"] = string.IsNullOrEmpty(fp) ? 1 : 2;
+            if (!cf.ContainsKey("faceIndex")) cf["faceIndex"] = 0;
+            if (!cf.ContainsKey("weight")) cf["weight"] = 0;
+            if (!cf.ContainsKey("slant")) cf["slant"] = 0;
+            obj["customFont"] = cf;
         });
+    }
+
+    public DeviceHygieneResult CleanDeviceHygiene(string root, bool invalidateLibraryIndex = true)
+    {
+        string booksDir = Path.Combine(root, "books");
+        var byDevicePath = new Dictionary<string, (string Title, string Author)>(StringComparer.OrdinalIgnoreCase);
+        var byFilename = new Dictionary<string, (string Title, string Author)>(StringComparer.OrdinalIgnoreCase);
+
+        if (Directory.Exists(booksDir))
+        {
+            foreach (string fullPath in Directory.EnumerateFiles(booksDir, "*", SearchOption.AllDirectories))
+            {
+                string ext = Path.GetExtension(fullPath).ToLowerInvariant();
+                if (ext is not (".opub" or ".epub" or ".txt" or ".pdf" or ".mobi")) continue;
+
+                string rel = Path.GetRelativePath(booksDir, fullPath).Replace('\\', '/');
+                string devPath = "/books/" + rel.TrimStart('/');
+                string fn = Path.GetFileName(fullPath);
+                string title = Path.GetFileNameWithoutExtension(fullPath);
+                string author = "Unknown";
+
+                try
+                {
+                    if (ext == ".opub")
+                    {
+                        OpubMetaResult? meta = OpubConverterService.ReadOpubMeta(fullPath);
+                        if (!string.IsNullOrWhiteSpace(meta?.Title)) title = meta.Title.Trim();
+                        if (!string.IsNullOrWhiteSpace(meta?.Author)) author = meta.Author.Trim();
+                    }
+                    else if (ext == ".epub")
+                    {
+                        EpubMetaResult em = PiccoFormatsService.ReadEpubMeta(fullPath);
+                        if (!string.IsNullOrWhiteSpace(em.Title)) title = em.Title.Trim();
+                        if (!string.IsNullOrWhiteSpace(em.Author)) author = em.Author.Trim();
+                    }
+                }
+                catch { }
+
+                byDevicePath[devPath] = (title, author);
+                if (!byFilename.ContainsKey(fn))
+                    byFilename[fn] = (title, author);
+            }
+        }
+
+        int pruned = 0;
+        int updatedTitles = 0;
+        string sumPath = Path.Combine(FindUserDir(root), "local", "summary.json");
+        if (File.Exists(sumPath))
+        {
+            try
+            {
+                MergeJsonWithBak(sumPath, obj =>
+                {
+                    if (obj["recent"] is JsonArray arr)
+                    {
+                        var clean = new JsonArray();
+                        int readingCount = 0;
+                        foreach (JsonNode? node in arr)
+                        {
+                            if (node is not JsonObject entry) continue;
+                            string entryPath = (entry["path"]?.GetValue<string>() ?? "").Replace('\\', '/');
+                            if (!entryPath.StartsWith('/')) entryPath = "/" + entryPath;
+                            string entryFn = Path.GetFileName(entryPath);
+
+                            (string Title, string Author) liveMeta;
+                            if (!byDevicePath.TryGetValue(entryPath, out liveMeta) &&
+                                !byFilename.TryGetValue(entryFn, out liveMeta))
+                            {
+                                pruned++;
+                                continue;
+                            }
+
+                            var cloned = entry.DeepClone().AsObject();
+                            string oldTitle = cloned["title"]?.GetValue<string>() ?? "";
+                            string oldAuthor = cloned["author"]?.GetValue<string>() ?? "";
+                            if (!string.IsNullOrWhiteSpace(liveMeta.Title) && !string.Equals(oldTitle, liveMeta.Title, StringComparison.Ordinal))
+                            {
+                                cloned["title"] = liveMeta.Title;
+                                updatedTitles++;
+                            }
+                            if (!string.IsNullOrWhiteSpace(liveMeta.Author) && !string.Equals(oldAuthor, liveMeta.Author, StringComparison.Ordinal))
+                            {
+                                cloned["author"] = liveMeta.Author;
+                            }
+
+                            double pct = cloned["progressPercent"]?.GetValue<double>() ?? 0.0;
+                            if (pct > 0.0 && pct < 98.0) readingCount++;
+                            clean.Add(cloned);
+                        }
+                        obj["recent"] = clean;
+                        obj["readingCount"] = readingCount;
+                    }
+                });
+            }
+            catch { }
+        }
+
+        bool invalidated = false;
+        if (invalidateLibraryIndex)
+        {
+            string onyxDir = Path.Combine(root, ".onyx");
+            string idxPath = Path.Combine(onyxDir, "library.idx");
+            if (File.Exists(idxPath))
+            {
+                try
+                {
+                    File.Delete(idxPath);
+                    invalidated = true;
+                }
+                catch { }
+            }
+            try
+            {
+                Directory.CreateDirectory(onyxDir);
+                File.WriteAllBytes(Path.Combine(onyxDir, "library.dirty"), Array.Empty<byte>());
+            }
+            catch { }
+        }
+
+        return new DeviceHygieneResult(pruned, updatedTitles, invalidated);
+    }
+
+    public bool SetBookProgressOnDevice(string root, string filename, string title, string author, double progressPercent, bool finished)
+    {
+        string safeName = Path.GetFileName(filename);
+        string deviceBookPath = Path.Combine(root, "books", safeName);
+        if (!File.Exists(deviceBookPath)) return false;
+
+        string userDir = FindUserDir(root);
+        string booksStateDir = Path.Combine(userDir, "local", "books");
+        Directory.CreateDirectory(booksStateDir);
+
+        string? existingStatePath = null;
+        foreach (string bd in Directory.GetDirectories(booksStateDir))
+        {
+            string sf = Path.Combine(bd, "state.json");
+            if (!File.Exists(sf)) continue;
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(sf, Encoding.UTF8));
+                string p = doc.RootElement.TryGetProperty("path", out var pEl) ? (pEl.GetString() ?? "") : "";
+                if (string.Equals(Path.GetFileName(p), safeName, StringComparison.OrdinalIgnoreCase))
+                {
+                    existingStatePath = sf;
+                    break;
+                }
+            }
+            catch { }
+        }
+
+        string statePath;
+        if (existingStatePath is not null)
+        {
+            statePath = existingStatePath;
+        }
+        else
+        {
+            string targetKey;
+            if (safeName.EndsWith(".opub", StringComparison.OrdinalIgnoreCase))
+            {
+                OpubMetaResult? meta = OpubConverterService.ReadOpubMeta(deviceBookPath);
+                string bookId = meta?.BookId ?? "";
+                targetKey = bookId.StartsWith("urn:uuid:", StringComparison.OrdinalIgnoreCase)
+                    ? bookId["urn:uuid:".Length..]
+                    : bookId;
+                if (string.IsNullOrWhiteSpace(targetKey))
+                    targetKey = Convert.ToHexString(System.Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes($"/books/{safeName}"))).ToLowerInvariant();
+            }
+            else
+            {
+                using FileStream fs = File.OpenRead(deviceBookPath);
+                targetKey = Convert.ToHexString(System.Security.Cryptography.MD5.HashData(fs)).ToLowerInvariant();
+            }
+            string dstDir = Path.Combine(booksStateDir, targetKey);
+            Directory.CreateDirectory(dstDir);
+            statePath = Path.Combine(dstDir, "state.json");
+        }
+
+        double clamped = Math.Clamp(progressPercent, 0.0, 100.0);
+        long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        MergeJsonWithBak(statePath, obj =>
+        {
+            if (!obj.ContainsKey("version")) obj["version"] = 1;
+            obj["path"] = $"/books/{safeName}";
+            obj["title"] = string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(safeName) : title.Trim();
+            obj["author"] = string.IsNullOrWhiteSpace(author) ? "Unknown" : author.Trim();
+            obj["progressPercent"] = clamped;
+            obj["finished"] = finished;
+            obj["lastOpenedAt"] = nowUnix;
+            if (!obj.ContainsKey("pageTurnsTotal")) obj["pageTurnsTotal"] = 0;
+            if (!finished && clamped <= 0.01)
+            {
+                var zeros = new JsonArray();
+                for (int i = 0; i < 16; i++) zeros.Add(0);
+                obj["position"] = new JsonObject
+                {
+                    ["plugin"] = 1,
+                    ["version"] = 1,
+                    ["data"] = zeros
+                };
+            }
+        });
+
+        string sumPath = Path.Combine(userDir, "local", "summary.json");
+        if (File.Exists(sumPath))
+        {
+            try
+            {
+                MergeJsonWithBak(sumPath, obj =>
+                {
+                    if (obj["recent"] is JsonArray arr)
+                    {
+                        foreach (JsonNode? node in arr)
+                        {
+                            if (node is not JsonObject entry) continue;
+                            string ep = entry["path"]?.GetValue<string>() ?? "";
+                            if (string.Equals(Path.GetFileName(ep), safeName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                entry["progressPercent"] = clamped;
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
+            catch { }
+        }
+        return true;
     }
 }

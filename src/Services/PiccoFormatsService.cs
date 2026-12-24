@@ -26,7 +26,9 @@ public sealed record EpubMetaResult(
     string Uid,
     string OpfPath,
     string? CoverZipPath,
-    byte[]? CoverBytes
+    byte[]? CoverBytes,
+    string Isbn = "",
+    List<string>? Subjects = null
 );
 
 public sealed record PiccoOptimizeOptions(
@@ -847,7 +849,15 @@ public static class PiccoFormatsService
 
         string title = (opf.Descendants(dc + "title").FirstOrDefault()?.Value ?? "").Trim();
         string author = (opf.Descendants(dc + "creator").FirstOrDefault()?.Value ?? "").Trim();
-        string uid = (opf.Descendants(dc + "identifier").FirstOrDefault()?.Value ?? "").Trim();
+        var idValues = opf.Descendants(dc + "identifier").Select(e => (e.Value ?? "").Trim()).Where(v => v.Length > 0).ToList();
+        string uid = idValues.FirstOrDefault() ?? "";
+        string isbn = ExtractIsbn(idValues);
+        var subjects = opf.Descendants(dc + "subject")
+            .SelectMany(e => (e.Value ?? "").Split(new[] { ';', '/' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Where(s => s.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(20)
+            .ToList();
 
         var manifest = opf.Descendants(opfNs + "item").ToList();
         string? coverId = opf.Descendants(opfNs + "meta")
@@ -925,7 +935,9 @@ public static class PiccoFormatsService
                             uid,
                             opfPath,
                             coverZip,
-                            ims.ToArray()
+                            ims.ToArray(),
+                            isbn,
+                            subjects
                         );
                     }
                 }
@@ -959,7 +971,9 @@ public static class PiccoFormatsService
             uid,
             opfPath,
             coverZipPath,
-            coverBytes
+            coverBytes,
+            isbn,
+            subjects
         );
     }
 
@@ -1509,71 +1523,236 @@ public static class PiccoFormatsService
         return SKBitmap.Decode(bytes);
     }
 
-    // --- Book Metadata Auto-Suggest (Fiction/Nonfiction + Genres/Topics) ---
+    // --- Book Metadata Auto-Suggest (ISBN + Multi-Source + Word-Boundary Dewey Classifier) ---
+
+    public static string ExtractIsbn(IEnumerable<string> candidates)
+    {
+        string isbn10Fallback = "";
+        foreach (string raw in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            string cleaned = Regex.Replace(raw.ToUpperInvariant(), @"[\s\-]+", "");
+            Match m13 = Regex.Match(cleaned, @"(?<!\d)(97[89]\d{10})(?!\d)");
+            if (m13.Success) return m13.Groups[1].Value;
+            if (string.IsNullOrEmpty(isbn10Fallback))
+            {
+                // Require either explicit "ISBN" prefix or standalone 10-char ISBN token to avoid matching UUID segments
+                if (raw.Contains("isbn", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(cleaned, @"^\d{9}[\dX]$"))
+                {
+                    Match m10 = Regex.Match(cleaned, @"(?<!\d)(\d{9}[\dX])(?!\d)");
+                    if (m10.Success) isbn10Fallback = m10.Groups[1].Value;
+                }
+            }
+        }
+        return isbn10Fallback;
+    }
+
+    public static (string CleanTitle, string ShortTitle) CleanSearchTitle(string? rawTitle, string? rawAuthor = null)
+    {
+        string t = (rawTitle ?? "").Trim();
+        if (t.StartsWith("BW ", StringComparison.OrdinalIgnoreCase))
+            t = t[3..].Trim();
+        t = t.Replace('_', ' ');
+        // Strip bracketed/parenthesized release or edition noise like [EPUB], (2nd Edition), (Vintage)
+        t = Regex.Replace(t, @"\s*[\(\[](?:[^\]\)]*(?:ed\.?|edition|vol\.?|volume|epub|pdf|mobi|azw3?|opub|revised|unabridged|annotated|illustrated|classic|penguin|vintage|bantam|harper|modern library)[^\]\)]*)[\)\]]", " ", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\s*\[[^\]]*\]", " ");
+
+        string cleanAuthor = (rawAuthor ?? "").Trim();
+        if (!string.IsNullOrWhiteSpace(cleanAuthor) && !string.Equals(cleanAuthor, "Unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            string suffix = $" - {cleanAuthor}";
+            if (t.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                t = t[..^suffix.Length].Trim();
+        }
+        t = Regex.Replace(t, @"\s+", " ").Trim(' ', '-', '—', ':');
+
+        string shortTitle = t;
+        int sepIdx = t.IndexOf(':');
+        if (sepIdx < 0) sepIdx = t.IndexOf(" — ", StringComparison.Ordinal);
+        if (sepIdx < 0) sepIdx = t.IndexOf(" - ", StringComparison.Ordinal);
+        if (sepIdx > 2)
+        {
+            string head = t[..sepIdx].Trim();
+            if (head.Length >= 4) shortTitle = head;
+        }
+        return (t, shortTitle);
+    }
+
+    private static readonly HashSet<string> MatchStopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "the", "and", "for", "with", "from", "into", "that", "this", "book", "edition", "vol", "volume"
+    };
+
+    private static HashSet<string> TokenizeForMatch(string? s)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(s)) return set;
+        foreach (Match m in Regex.Matches(s.ToLowerInvariant(), @"[a-z0-9]+"))
+        {
+            string tok = m.Value;
+            if (tok.Length <= 1 || MatchStopWords.Contains(tok)) continue;
+            set.Add(tok);
+        }
+        return set;
+    }
+
+    public static double ScoreBookMatch(string targetTitle, string targetAuthor, string candTitle, IEnumerable<string>? candAuthors)
+    {
+        var tToks = TokenizeForMatch(targetTitle);
+        var cToks = TokenizeForMatch(candTitle);
+        if (tToks.Count == 0 || cToks.Count == 0) return 0.0;
+
+        int overlap = tToks.Count(cToks.Contains);
+        double titleScore = (double)overlap / Math.Max(tToks.Count, 1);
+        if (overlap == 0) return 0.0;
+
+        // Slight penalty for wildly longer anthology/study-guide titles
+        double lenRatio = (double)Math.Min(tToks.Count, cToks.Count) / Math.Max(tToks.Count, cToks.Count);
+        double combined = titleScore * 0.72 + lenRatio * 0.13;
+
+        string cleanAuthor = (targetAuthor ?? "").Trim();
+        bool hasAuthor = !string.IsNullOrWhiteSpace(cleanAuthor) && !string.Equals(cleanAuthor, "Unknown", StringComparison.OrdinalIgnoreCase);
+        if (hasAuthor && candAuthors is not null)
+        {
+            var aToks = TokenizeForMatch(cleanAuthor);
+            var candAuthToks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string ca in candAuthors)
+                foreach (string tok in TokenizeForMatch(ca))
+                    candAuthToks.Add(tok);
+            if (aToks.Count > 0 && candAuthToks.Count > 0)
+            {
+                int aOverlap = aToks.Count(candAuthToks.Contains);
+                combined += 0.25 * ((double)aOverlap / aToks.Count);
+                if (aOverlap == 0) combined *= 0.70;
+            }
+        }
+        else
+        {
+            combined += titleScore * 0.15;
+        }
+        return Math.Clamp(combined, 0.0, 1.0);
+    }
+
+    public static string PickBestDdc(IEnumerable<string>? rawDdcs)
+    {
+        if (rawDdcs is null) return "";
+        var normalized = rawDdcs
+            .Select(DeweyDecimalCatalog.NormalizeDeweyCode)
+            .Where(c => c.Length >= 3)
+            .ToList();
+        if (normalized.Count == 0) return "";
+
+        // Drop low-signal meta-class 028 (Reading & use of other media) when real subject classes exist
+        var filtered = normalized.Where(c => !c.StartsWith("028", StringComparison.Ordinal)).ToList();
+        if (filtered.Count > 0) normalized = filtered;
+
+        var winningClass = normalized
+            .GroupBy(DeweyDecimalCatalog.GetClassCode)
+            .Where(g => g.Key.Length == 3)
+            .OrderByDescending(g => g.Count())
+            .ThenBy(g => g.Key, StringComparer.Ordinal)
+            .FirstOrDefault();
+        if (winningClass is null) return "";
+
+        return winningClass
+            .GroupBy(c => c, StringComparer.Ordinal)
+            .OrderByDescending(g => g.Count())
+            .ThenByDescending(g => g.Key.Length)
+            .ThenBy(g => g.Key, StringComparer.Ordinal)
+            .First()
+            .Key;
+    }
+
+    // Checked BEFORE NonfictionKeywords so "Science fiction" never scores as Nonfiction via "science"
+    private static readonly string[] CompoundFictionKeywords =
+    {
+        "science fiction", "sci-fi", "historical fiction", "fantasy fiction",
+        "detective fiction", "mystery fiction", "political fiction", "political thriller",
+        "legal thriller", "medical thriller", "psychological thriller", "crime fiction",
+        "gothic fiction", "speculative fiction", "young adult fiction", "literary fiction",
+        "short stories", "graphic novel", "comic books", "dystopian fiction", "alternate history",
+        "urban fantasy", "dark fantasy", "epic fantasy", "space opera", "horror fiction"
+    };
 
     private static readonly string[] FictionKeywords =
     {
-        "fiction", "novel", "sci-fi", "science fiction", "fantasy", "horror",
-        "mystery", "thriller", "romance", "vampire", "vampires", "gothic",
-        "short stories", "satire", "humor", "humour", "literature", "literary",
-        "detective", "suspense", "ghost", "drama", "poetry", "comics", "graphic novel"
+        "fiction", "novel", "novels", "fantasy", "horror", "mystery", "thriller",
+        "romance", "vampire", "vampires", "gothic", "satire", "humor", "humour",
+        "literature", "literary", "detective", "suspense", "ghost", "drama", "poetry",
+        "comics", "fable", "myth", "folklore", "anthology"
     };
 
     private static readonly string[] NonfictionKeywords =
     {
         "nonfiction", "non-fiction", "philosophy", "history", "science",
-        "biography", "memoir", "psychology", "self-help", "business",
+        "biography", "autobiography", "memoir", "psychology", "self-help", "business",
         "economics", "politics", "political", "sociology", "technology",
-        "essays", "critical thinking", "game theory", "religion", "nature",
+        "essays", "critical thinking", "game theory", "religion", "theology", "nature",
         "mathematics", "health", "medicine", "education", "engineering",
-        "computer", "reference", "guide", "ethics", "logic", "leadership"
+        "computer", "programming", "reference", "guide", "ethics", "logic", "leadership",
+        "linguistics", "physics", "biology", "chemistry", "anthropology"
     };
 
     private static readonly string[] NoisySubjectTokens =
     {
         "accessible book", "protected daisy", "in library", "overdrive",
-        "large type", "open library", "internet archive", "long now",
-        "lending library", "bestseller", "new york times", "ebooks",
-        "ebook", "books", "reading level", "translations", "adapted"
+        "large type", "large print", "open library", "internet archive", "long now",
+        "lending library", "bestseller", "new york times", "ebooks", "ebook",
+        "reading level", "translations", "adapted", "history and criticism",
+        "study and teaching", "juvenile", "century", "united states", "great britain",
+        "england", "london", "new york", "france", "paris", "germany", "europe",
+        "americans", "english literature", "american literature", "world war",
+        "in literature", "in motion pictures", "pictorial works", "biography"
     };
 
-    private static readonly (string ClassCode, string[] Keywords)[] DeweyKeywordTable =
+    private static readonly HashSet<string> NoisyGenreExact = new(StringComparer.OrdinalIgnoreCase)
     {
-        ("000", new[] { "computer", "programming", "software", "algorithm", "cyber", "information", "data science", "artificial intelligence", "journalism", "encycloped" }),
-        ("100", new[] { "philosophy", "psychology", "critical thinking", "logic", "ethics", "stoic", "mind", "cognitive", "self-help", "finite and infinite", "game theory", "consciousness" }),
-        ("200", new[] { "religion", "theology", "bible", "buddhis", "islam", "christian", "spirit", "mytholog" }),
-        ("300", new[] { "politics", "political", "economics", "sociology", "law", "government", "finance", "business", "leadership", "education", "anthropology", "society", "capitalism", "media", "social" }),
-        ("400", new[] { "language", "linguistics", "grammar", "etymology", "dictionary" }),
-        ("500", new[] { "science", "physics", "biology", "chemistry", "astronomy", "math", "evolution", "ecology", "nature", "geology", "quantum" }),
-        ("600", new[] { "technology", "engineering", "medicine", "health", "nutrition", "cooking", "architecture", "design", "manufacturing", "gardening", "management" }),
-        ("700", new[] { "art", "music", "film", "cinema", "photography", "theater", "sports", "games", "comics", "graphic novel", "drawing", "painting" }),
-        ("800", new[] { "fiction", "novel", "literature", "poetry", "drama", "humor", "humour", "satire", "comedy", "horror", "fantasy", "sci-fi", "science fiction", "mystery", "thriller", "romance", "vampire", "gothic", "short stories", "tweets", "dril" }),
-        ("900", new[] { "history", "biography", "autobiography", "memoir", "travel", "geography", "war", "ancient", "medieval", "empire" }),
+        "fiction", "nonfiction", "non-fiction", "general", "english", "literature",
+        "books", "novel", "novels", "audiobooks", "ebook", "ebooks", "juvenile fiction",
+        "juvenile nonfiction", "ya", "adult", "contemporary", "modern", "american", "british"
     };
+
+    private static readonly (string ClassCode, string[] Keywords, bool PrefixOnly)[] DeweyKeywordTable =
+    {
+        ("000", new[] { "computer", "computers", "programming", "software", "algorithm", "algorithms", "cyber", "cybersecurity", "information science", "data science", "artificial intelligence", "journalism", "library science" }, false),
+        ("000", new[] { "encycloped" }, true),
+        ("100", new[] { "philosophy", "psychology", "critical thinking", "logic", "ethics", "stoicism", "stoic", "mind", "cognitive", "self-help", "game theory", "consciousness", "epistemology", "metaphysics", "existentialism", "behavioral" }, false),
+        ("200", new[] { "religion", "theology", "bible", "christianity", "christian", "islam", "judaism", "buddhism", "hinduism", "spirituality", "spiritual", "mythology" }, false),
+        ("200", new[] { "buddhis", "mytholog" }, true),
+        ("300", new[] { "politics", "political", "economics", "economic", "sociology", "law", "legal", "government", "finance", "business", "leadership", "education", "anthropology", "society", "capitalism", "media", "social science", "feminism", "democracy", "crime" }, false),
+        ("400", new[] { "language", "linguistics", "grammar", "etymology", "dictionary", "rhetoric", "writing", "vocabulary", "semiotics" }, false),
+        ("500", new[] { "science", "physics", "biology", "chemistry", "astronomy", "math", "mathematics", "evolution", "ecology", "nature", "geology", "quantum", "neuroscience", "genetics", "botany", "climate" }, false),
+        ("600", new[] { "technology", "engineering", "medicine", "medical", "health", "nutrition", "cooking", "cookbook", "architecture", "design", "manufacturing", "gardening", "management", "agriculture", "fitness", "wellness" }, false),
+        ("700", new[] { "art", "arts", "music", "film", "cinema", "photography", "theater", "theatre", "sports", "games", "comics", "graphic novel", "drawing", "painting", "sculpture", "dance" }, false),
+        ("800", new[] { "fiction", "novel", "literature", "poetry", "drama", "humor", "humour", "satire", "comedy", "horror", "fantasy", "sci-fi", "science fiction", "mystery", "thriller", "romance", "vampire", "vampires", "gothic", "short stories", "tweets", "dril", "plays", "essays" }, false),
+        ("900", new[] { "history", "historical", "biography", "autobiography", "memoir", "travel", "geography", "war", "ancient", "medieval", "empire", "civilization", "archaeology", "world war" }, false),
+    };
+
+    private static bool ContainsKeyword(string lowerText, string keyword, bool prefixOnly = false)
+    {
+        string pat = prefixOnly
+            ? $@"(?<![a-z0-9]){Regex.Escape(keyword)}"
+            : $@"(?<![a-z0-9]){Regex.Escape(keyword)}(?![a-z0-9])";
+        return Regex.IsMatch(lowerText, pat, RegexOptions.CultureInvariant);
+    }
 
     public static string InferDeweyCode(IEnumerable<string> rawSubjects, IEnumerable<string>? rawDdcs, string category, string title = "")
     {
-        if (rawDdcs is not null)
-        {
-            foreach (string rawDdc in rawDdcs)
-            {
-                string norm = DeweyDecimalCatalog.NormalizeDeweyCode(rawDdc);
-                if (!string.IsNullOrEmpty(norm))
-                    return norm;
-            }
-        }
+        string bestDdc = PickBestDdc(rawDdcs);
+        if (!string.IsNullOrEmpty(bestDdc))
+            return bestDdc;
 
         var scores = new Dictionary<string, int>(StringComparer.Ordinal);
         void ScoreText(string text, int weight)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
             string lower = text.ToLowerInvariant();
-            if (NoisySubjectTokens.Any(n => lower.Contains(n))) return;
-            foreach (var (cls, keys) in DeweyKeywordTable)
+            if (NoisySubjectTokens.Any(n => lower.Contains(n, StringComparison.Ordinal))) return;
+            foreach (var (cls, keys, prefixOnly) in DeweyKeywordTable)
             {
                 foreach (string k in keys)
                 {
-                    if (lower.Contains(k, StringComparison.Ordinal))
+                    if (ContainsKeyword(lower, k, prefixOnly))
                     {
                         scores[cls] = scores.TryGetValue(cls, out int prev) ? prev + weight : weight;
                         break;
@@ -1599,7 +1778,12 @@ public static class PiccoFormatsService
 
     public static BookMetaSuggestion ClassifySubjects(IEnumerable<string> rawSubjects, IEnumerable<string>? rawDdcs = null, string titleHint = "")
     {
-        var subjectList = rawSubjects as IReadOnlyList<string> ?? rawSubjects.ToList();
+        // Split BISAC-style "Fiction / Science Fiction / General" tokens into atomic subjects
+        var subjectList = rawSubjects
+            .SelectMany(r => (r ?? "").Split(new[] { '/', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Where(s => s.Length > 0)
+            .ToList();
+
         int ficScore = 0;
         int nonFicScore = 0;
         var genres = new List<string>();
@@ -1607,22 +1791,24 @@ public static class PiccoFormatsService
 
         foreach (string raw in subjectList)
         {
-            string s = (raw ?? "").Trim();
-            if (s.Length < 3 || s.Length > 32) continue;
+            string s = raw.Trim();
+            if (s.Length < 3 || s.Length > 34) continue;
             if (s.Contains("--") || s.Contains(':') || s.Any(char.IsDigit)) continue;
 
             string lower = s.ToLowerInvariant();
-            if (NoisySubjectTokens.Any(n => lower.Contains(n))) continue;
+            bool isCompoundFic = CompoundFictionKeywords.Any(k => ContainsKeyword(lower, k));
+            bool isNonFic = !isCompoundFic && NonfictionKeywords.Any(k => ContainsKeyword(lower, k));
+            bool isFic = !isCompoundFic && !isNonFic && FictionKeywords.Any(k => ContainsKeyword(lower, k));
 
-            bool isNonFic = NonfictionKeywords.Any(k => lower.Contains(k));
-            bool isFic = !isNonFic && FictionKeywords.Any(k => lower.Contains(k));
             if (lower is "nonfiction" or "non-fiction") nonFicScore += 3;
             else if (lower == "fiction") ficScore += 3;
+            else if (isCompoundFic) ficScore += 4;
             else if (isNonFic) nonFicScore += 2;
             else if (isFic) ficScore += 2;
 
-            if (lower is "fiction" or "nonfiction" or "non-fiction" or "general" or "english" or "literature")
-                continue;
+            if (NoisyGenreExact.Contains(lower)) continue;
+            if (NoisySubjectTokens.Any(n => lower.Contains(n, StringComparison.Ordinal))) continue;
+            if (s.Contains(',')) continue;
 
             string pretty = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(lower);
             if (seen.Add(pretty) && genres.Count < 3)
@@ -1633,78 +1819,189 @@ public static class PiccoFormatsService
         if (ficScore > nonFicScore && ficScore > 0) category = "Fiction";
         else if (nonFicScore > ficScore && nonFicScore > 0) category = "Nonfiction";
 
-        string dewey = InferDeweyCode(subjectList, rawDdcs, category, titleHint);
+        string authDdc = PickBestDdc(rawDdcs);
+        string dewey = !string.IsNullOrEmpty(authDdc)
+            ? authDdc
+            : InferDeweyCode(subjectList, null, category, titleHint);
+
+        // Use authoritative DDC to fill or break ties on Fiction vs Nonfiction
+        if (!string.IsNullOrEmpty(authDdc))
+        {
+            string ddcCat = DeweyDecimalCatalog.InferCategoryFromDewey(authDdc);
+            if (!string.IsNullOrEmpty(ddcCat))
+            {
+                if (string.IsNullOrEmpty(category)) category = ddcCat;
+                else if (ddcCat == "Fiction" && nonFicScore <= ficScore + 2) category = "Fiction";
+                else if (ddcCat == "Nonfiction" && ficScore <= nonFicScore + 1) category = "Nonfiction";
+            }
+        }
+        else if (string.IsNullOrEmpty(category) && !string.IsNullOrEmpty(dewey))
+        {
+            category = DeweyDecimalCatalog.InferCategoryFromDewey(dewey);
+        }
+
         return new BookMetaSuggestion(category, genres, dewey);
     }
 
-    public static async Task<BookMetaSuggestion?> SuggestBookMetadataAsync(string title, string author, CancellationToken ct = default)
+    public static async Task<BookMetaSuggestion?> SuggestBookMetadataAsync(
+        string title,
+        string author,
+        CancellationToken ct = default,
+        string? isbn = null,
+        IEnumerable<string>? localSubjects = null)
     {
-        string cleanTitle = (title ?? "").Trim();
-        if (cleanTitle.StartsWith("BW ", StringComparison.OrdinalIgnoreCase))
-            cleanTitle = cleanTitle[3..].Trim();
-        if (string.IsNullOrWhiteSpace(cleanTitle)) return null;
+        var (cleanTitle, shortTitle) = CleanSearchTitle(title, author);
+        if (string.IsNullOrWhiteSpace(cleanTitle) && string.IsNullOrWhiteSpace(isbn)) return null;
 
         string cleanAuthor = (author ?? "").Trim();
-        string q = string.IsNullOrWhiteSpace(cleanAuthor) || string.Equals(cleanAuthor, "Unknown", StringComparison.OrdinalIgnoreCase)
-            ? cleanTitle
-            : $"{cleanTitle} {cleanAuthor}";
+        bool hasAuthor = !string.IsNullOrWhiteSpace(cleanAuthor) && !string.Equals(cleanAuthor, "Unknown", StringComparison.OrdinalIgnoreCase);
+        string cleanIsbn = string.IsNullOrWhiteSpace(isbn) ? "" : ExtractIsbn(new[] { isbn });
 
         var allSubjects = new List<string>();
-        var allDdcs = new List<string>();
-        try
+        if (localSubjects is not null)
         {
-            string url = $"https://openlibrary.org/search.json?q={Uri.EscapeDataString(q)}&limit=3&fields=title,subject,ddc";
-            string json = await Http.GetStringAsync(url, ct);
-            using JsonDocument doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("docs", out JsonElement docsEl))
+            foreach (string ls in localSubjects)
+                if (!string.IsNullOrWhiteSpace(ls)) allSubjects.Add(ls);
+        }
+        var allDdcs = new List<string>();
+
+        // 1. Open Library (ISBN -> Title+Author -> ShortTitle+Author -> General query) with match scoring
+        var olUrls = new List<(string Url, bool IsExactIsbn)>();
+        if (!string.IsNullOrEmpty(cleanIsbn))
+            olUrls.Add(($"https://openlibrary.org/search.json?isbn={Uri.EscapeDataString(cleanIsbn)}&limit=5&fields=title,author_name,subject,ddc", true));
+        if (!string.IsNullOrWhiteSpace(cleanTitle))
+        {
+            if (hasAuthor)
+                olUrls.Add(($"https://openlibrary.org/search.json?title={Uri.EscapeDataString(cleanTitle)}&author={Uri.EscapeDataString(cleanAuthor)}&limit=5&fields=title,author_name,subject,ddc", false));
+            if (!string.Equals(shortTitle, cleanTitle, StringComparison.OrdinalIgnoreCase))
             {
+                olUrls.Add((hasAuthor
+                    ? $"https://openlibrary.org/search.json?title={Uri.EscapeDataString(shortTitle)}&author={Uri.EscapeDataString(cleanAuthor)}&limit=5&fields=title,author_name,subject,ddc"
+                    : $"https://openlibrary.org/search.json?q={Uri.EscapeDataString(shortTitle)}&limit=5&fields=title,author_name,subject,ddc", false));
+            }
+            string fallbackQ = hasAuthor ? $"{shortTitle} {cleanAuthor}" : shortTitle;
+            olUrls.Add(($"https://openlibrary.org/search.json?q={Uri.EscapeDataString(fallbackQ)}&limit=5&fields=title,author_name,subject,ddc", false));
+        }
+
+        foreach (var (url, isExactIsbn) in olUrls)
+        {
+            if (ct.IsCancellationRequested) break;
+            try
+            {
+                string json = await Http.GetStringAsync(url, ct);
+                using JsonDocument doc = JsonDocument.Parse(json);
+                if (!doc.RootElement.TryGetProperty("docs", out JsonElement docsEl)) continue;
+
+                var scored = new List<(double Score, JsonElement El)>();
                 foreach (JsonElement d in docsEl.EnumerateArray())
                 {
-                    if (d.TryGetProperty("ddc", out JsonElement ddcEl) && ddcEl.ValueKind == JsonValueKind.Array)
+                    if (isExactIsbn)
+                    {
+                        scored.Add((1.0, d));
+                        continue;
+                    }
+                    string cTitle = d.TryGetProperty("title", out JsonElement tEl) ? (tEl.GetString() ?? "") : "";
+                    var cAuthors = new List<string>();
+                    if (d.TryGetProperty("author_name", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Array)
+                        foreach (JsonElement a in aEl.EnumerateArray())
+                            if (a.GetString() is string asv) cAuthors.Add(asv);
+                    double sc = ScoreBookMatch(shortTitle, cleanAuthor, cTitle, cAuthors);
+                    if (sc >= 0.35) scored.Add((sc, d));
+                }
+
+                if (scored.Count == 0) continue;
+                double best = scored.Max(x => x.Score);
+                foreach (var (_, el) in scored.Where(x => x.Score >= best - 0.15))
+                {
+                    if (el.TryGetProperty("ddc", out JsonElement ddcEl) && ddcEl.ValueKind == JsonValueKind.Array)
                     {
                         foreach (JsonElement item in ddcEl.EnumerateArray())
+                            if (item.GetString() is string code && !string.IsNullOrWhiteSpace(code)) allDdcs.Add(code);
+                    }
+                    if (el.TryGetProperty("subject", out JsonElement subEl) && subEl.ValueKind == JsonValueKind.Array)
+                    {
+                        int added = 0;
+                        foreach (JsonElement item in subEl.EnumerateArray())
                         {
-                            string? code = item.GetString();
-                            if (!string.IsNullOrWhiteSpace(code)) allDdcs.Add(code);
-                            if (allDdcs.Count >= 10) break;
+                            if (item.GetString() is string sv && !string.IsNullOrWhiteSpace(sv))
+                            {
+                                allSubjects.Add(sv);
+                                if (++added >= 20) break;
+                            }
                         }
                     }
-                    if (!d.TryGetProperty("subject", out JsonElement subEl) || subEl.ValueKind != JsonValueKind.Array) continue;
-                    foreach (JsonElement item in subEl.EnumerateArray())
-                    {
-                        string? s = item.GetString();
-                        if (!string.IsNullOrWhiteSpace(s)) allSubjects.Add(s);
-                        if (allSubjects.Count >= 40) break;
-                    }
-                    if (allSubjects.Count >= 40 && allDdcs.Count >= 5) break;
                 }
+                // Stop cascading once we matched a real work on Open Library
+                break;
             }
+            catch when (!ct.IsCancellationRequested) { }
         }
-        catch when (!ct.IsCancellationRequested) { }
 
         BookMetaSuggestion olRes = ClassifySubjects(allSubjects, allDdcs, cleanTitle);
-        if (!string.IsNullOrEmpty(olRes.Category) && olRes.Genres.Count > 0 && !string.IsNullOrEmpty(olRes.DeweyCode))
+        if (!string.IsNullOrEmpty(olRes.Category) && olRes.Genres.Count > 0 && !string.IsNullOrEmpty(PickBestDdc(allDdcs)))
             return olRes;
 
-        try
+        // 2. Apple Books fallback (filtered by match score)
+        if (!ct.IsCancellationRequested && !string.IsNullOrWhiteSpace(shortTitle))
         {
-            string url = $"https://itunes.apple.com/search?term={Uri.EscapeDataString(q)}&media=ebook&limit=3";
-            string json = await Http.GetStringAsync(url, ct);
-            using JsonDocument doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("results", out JsonElement resEl))
+            try
             {
-                foreach (JsonElement item in resEl.EnumerateArray())
+                string abQ = hasAuthor ? $"{shortTitle} {cleanAuthor}" : shortTitle;
+                string url = $"https://itunes.apple.com/search?term={Uri.EscapeDataString(abQ)}&media=ebook&limit=5";
+                string json = await Http.GetStringAsync(url, ct);
+                using JsonDocument doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("results", out JsonElement resEl))
                 {
-                    if (!item.TryGetProperty("genres", out JsonElement gEl) || gEl.ValueKind != JsonValueKind.Array) continue;
-                    foreach (JsonElement g in gEl.EnumerateArray())
+                    foreach (JsonElement item in resEl.EnumerateArray())
                     {
-                        string? s = g.GetString();
-                        if (!string.IsNullOrWhiteSpace(s)) allSubjects.Add(s);
+                        string cTitle = item.TryGetProperty("trackName", out JsonElement tEl) ? (tEl.GetString() ?? "") : "";
+                        string cAuth = item.TryGetProperty("artistName", out JsonElement aEl) ? (aEl.GetString() ?? "") : "";
+                        if (ScoreBookMatch(shortTitle, cleanAuthor, cTitle, new[] { cAuth }) < 0.30) continue;
+                        if (!item.TryGetProperty("genres", out JsonElement gEl) || gEl.ValueKind != JsonValueKind.Array) continue;
+                        foreach (JsonElement g in gEl.EnumerateArray())
+                            if (g.GetString() is string sv && !string.IsNullOrWhiteSpace(sv)) allSubjects.Add(sv);
                     }
                 }
             }
+            catch when (!ct.IsCancellationRequested) { }
         }
-        catch when (!ct.IsCancellationRequested) { }
+
+        BookMetaSuggestion afterAb = ClassifySubjects(allSubjects, allDdcs, cleanTitle);
+        if (!string.IsNullOrEmpty(afterAb.Category) && afterAb.Genres.Count > 0 && !string.IsNullOrEmpty(afterAb.DeweyCode))
+            return afterAb;
+
+        // 3. Google Books fallback (free no-key API; great for indie, technical & recent books)
+        if (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                string gbQ = !string.IsNullOrEmpty(cleanIsbn)
+                    ? $"isbn:{cleanIsbn}"
+                    : (hasAuthor ? $"intitle:{shortTitle}+inauthor:{cleanAuthor}" : $"intitle:{shortTitle}");
+                string url = $"https://www.googleapis.com/books/v1/volumes?q={Uri.EscapeDataString(gbQ)}&maxResults=4";
+                string json = await Http.GetStringAsync(url, ct);
+                using JsonDocument doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement item in itemsEl.EnumerateArray())
+                    {
+                        if (!item.TryGetProperty("volumeInfo", out JsonElement vi)) continue;
+                        string cTitle = vi.TryGetProperty("title", out JsonElement tEl) ? (tEl.GetString() ?? "") : "";
+                        var cAuthors = new List<string>();
+                        if (vi.TryGetProperty("authors", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Array)
+                            foreach (JsonElement a in aEl.EnumerateArray())
+                                if (a.GetString() is string av) cAuthors.Add(av);
+                        if (string.IsNullOrEmpty(cleanIsbn) && ScoreBookMatch(shortTitle, cleanAuthor, cTitle, cAuthors) < 0.30) continue;
+                        if (vi.TryGetProperty("categories", out JsonElement catEl) && catEl.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (JsonElement c in catEl.EnumerateArray())
+                                if (c.GetString() is string cv && !string.IsNullOrWhiteSpace(cv)) allSubjects.Add(cv);
+                        }
+                    }
+                }
+            }
+            catch when (!ct.IsCancellationRequested) { }
+        }
 
         BookMetaSuggestion combined = ClassifySubjects(allSubjects, allDdcs, cleanTitle);
         return string.IsNullOrEmpty(combined.Category) && combined.Genres.Count == 0 && string.IsNullOrEmpty(combined.DeweyCode)

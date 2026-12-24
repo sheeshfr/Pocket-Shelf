@@ -56,15 +56,12 @@
               <Panel>
                 <!-- Expanded Nav -->
                 <StackPanel x:Name="ExpandedNavPanel" Margin="0,8,0,8">
-                  <Grid ColumnDefinitions="*,Auto">
-                    <Button x:Name="NavLibraryBtn" Grid.Column="0" Classes="sidebarNavBtn" Tag="library" Margin="8,2,2,2" Click="OnNavClicked">
-                      <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                        <PathIcon Width="15" Height="15" Data="M3 3h4v15H3zM8.5 5h4v13h-4zM13.8 4.6L17.5 3.7L20.7 17.1L17.0 18.0ZM2 19.5h20v2H2z" />
-                        <TextBlock Text="Stacks" VerticalAlignment="Center" />
-                      </StackPanel>
-                    </Button>
-                    <Button x:Name="AddCollectionSidebarBtn" Grid.Column="1" Classes="chromeBtn" Width="24" Height="24" Padding="0" Margin="0,0,8,0" FontSize="14" Content="+" ToolTip.Tip="New Custom Stack" Click="OnOpenNewCollectionModalClicked" />
-                  </Grid>
+                  <Button x:Name="NavLibraryBtn" Classes="sidebarNavBtn" Tag="library" Click="OnNavClicked">
+                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                      <PathIcon Width="15" Height="15" Data="M3 3h4v15H3zM8.5 5h4v13h-4zM13.8 4.6L17.5 3.7L20.7 17.1L17.0 18.0ZM2 19.5h20v2H2z" />
+                      <TextBlock Text="Stacks" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
 
                   <Border x:Name="StacksSubNavHost"
                           BorderBrush="{DynamicResource BorderSubtleBrush}"
@@ -74,6 +71,13 @@
                           IsVisible="False">
                     <StackPanel x:Name="CollectionsSidebarPanel" Spacing="1" />
                   </Border>
+
+                  <Button x:Name="NavImagesBtn" Classes="sidebarNavBtn" Tag="images" Click="OnNavClicked">
+                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                      <PathIcon Width="15" Height="15" Data="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
+                      <TextBlock Text="Images" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
 
                   <Button x:Name="NavDeviceBtn" Classes="sidebarNavBtn" Tag="device" Click="OnNavClicked">
                     <Grid ColumnDefinitions="Auto,*,Auto">
@@ -146,6 +150,10 @@
                   </Button>
 
                   <StackPanel x:Name="MiniCollectionsPanel" Spacing="3" Margin="0,2,0,4" HorizontalAlignment="Center" IsVisible="False" />
+
+                  <Button x:Name="MiniImagesBtn" Classes="sidebarMiniBtn" Tag="images" ToolTip.Tip="Images" Click="OnNavClicked">
+                    <PathIcon Width="19" Height="19" Data="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
+                  </Button>
 
                   <Button x:Name="MiniDeviceBtn" Classes="sidebarMiniBtn" Tag="device" ToolTip.Tip="Device" Click="OnNavClicked">
                     <Panel Width="24" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -249,7 +257,17 @@
                       HorizontalAlignment="Stretch"
                       IsVisible="False"
                       VerticalAlignment="Center">
+                  <TextBlock x:Name="TopbarBookTitleText" Grid.Column="0" Text="" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="2,0,12,0" />
                   <Button Grid.Column="1" Classes="dangerPillBtn" MinHeight="30" Height="30" Padding="12,4" Content="Delete" Click="OnDeleteBookClicked" />
+                </Grid>
+
+                <Grid x:Name="TopbarArtDetailBar"
+                      ColumnDefinitions="*,Auto"
+                      HorizontalAlignment="Stretch"
+                      IsVisible="False"
+                      VerticalAlignment="Center">
+                  <TextBlock x:Name="TopbarArtTitleText" Grid.Column="0" Text="" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="2,0,12,0" />
+                  <Button Grid.Column="1" Classes="dangerPillBtn" MinHeight="30" Height="30" Padding="12,4" Content="Delete" Click="OnArtDetailDeleteClicked" />
                 </Grid>
 
                 <StackPanel x:Name="TopbarArtStudioBar" Orientation="Horizontal" HorizontalAlignment="Center" IsVisible="False" VerticalAlignment="Center" Spacing="6">
@@ -298,20 +316,10 @@
           <!-- Workspace Content Host -->
           <Panel Grid.Row="2">
 
-            <!-- VIEW 1: UNIFIED OFFLINE-FIRST LIBRARY (Top Switch: Home / Books / Images) -->
-            <Grid x:Name="LibraryView" RowDefinitions="Auto,*">
-              <!-- Centered Segmented Switch -->
-              <Border Grid.Row="0" HorizontalAlignment="Center" Margin="20,12,20,0" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="9" Padding="3">
-                <StackPanel Orientation="Horizontal" Spacing="2">
-                  <Button x:Name="LibSegHomeBtn" Classes="segSwitchBtn active" Tag="home" Content="Home" Click="OnLibraryTabClicked" />
-                  <Button x:Name="LibSegBooksBtn" Classes="segSwitchBtn" Tag="books" Content="Books" Click="OnLibraryTabClicked" />
-                  <Button x:Name="LibSegImagesBtn" Classes="segSwitchBtn" Tag="sleep" Content="Images" Click="OnLibraryTabClicked" />
-                </StackPanel>
-              </Border>
-
-              <Panel Grid.Row="1">
-                <!-- Library Sub-Panel 0: Home (Music-App-Style Shelves) -->
-                <Grid x:Name="LibHomePanel" Background="Transparent" DragDrop.AllowDrop="True">
+            <!-- VIEW 1: STACKS (Home Overview / All Books / Images) -->
+            <Panel x:Name="LibraryView">
+              <!-- Library Sub-Panel 0: Home (Stacks Rows + Recently Added + Images) -->
+              <Grid x:Name="LibHomePanel" Background="Transparent" DragDrop.AllowDrop="True">
                   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel x:Name="LibHomeShelvesPanel" Spacing="24" Margin="20,14,20,28" />
                   </ScrollViewer>
@@ -384,7 +392,10 @@
 
                 <!-- Library Sub-Panel 2: Images Collection -->
                 <Grid x:Name="LibSleepPanel" RowDefinitions="Auto,*" IsVisible="False">
-                  <Button Grid.Row="0" Classes="secondaryPillBtn" HorizontalAlignment="Right" Margin="20,10,20,0" MinHeight="28" Height="28" Padding="11,2" FontSize="11.5" Content="Create in Art Studio" Click="OnOpenArtStudioSleepClicked" />
+                  <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="20,14,20,0">
+                    <TextBlock Grid.Column="0" Text="Images" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="secondaryPillBtn" MinHeight="28" Height="28" Padding="11,2" FontSize="11.5" Content="Create in Art Studio" Click="OnOpenArtStudioSleepClicked" />
+                  </Grid>
                   <Panel Grid.Row="1">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                       <WrapPanel x:Name="WallpapersWrapPanel" Orientation="Horizontal" Margin="20,10,6,24" />
@@ -396,8 +407,7 @@
                                     Margin="0,0,0,24" />
                   </Panel>
                 </Grid>
-              </Panel>
-            </Grid>
+            </Panel>
 
             <!-- VIEW 1B: COLLECTION / TRANSFER QUEUE VIEW -->
             <Grid x:Name="CollectionView" IsVisible="False" RowDefinitions="Auto,*">
@@ -429,20 +439,23 @@
             <!-- VIEW 2: BOOK DETAIL WORKSPACE -->
             <ScrollViewer x:Name="BookDetailView" IsVisible="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <Grid x:Name="DetailInfoPanel" ColumnDefinitions="Auto,18,*" Margin="20,18,20,22" VerticalAlignment="Top">
-                  <Panel x:Name="DetailCoverHost" Grid.Column="0" Width="216" Height="324" VerticalAlignment="Top">
-                    <Border Background="{DynamicResource PanelInnerBrush}" CornerRadius="10" ClipToBounds="True">
-                      <Panel>
-                        <StackPanel x:Name="DetailCoverFallback" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                          <Border Width="62" Height="62" CornerRadius="14" Background="{DynamicResource SidebarActiveBgBrush}" BorderBrush="{DynamicResource SidebarActiveBorderBrush}" BorderThickness="1" HorizontalAlignment="Center">
-                            <TextBlock x:Name="DetailMonogramText" Text="DR" FontSize="20" FontWeight="ExtraBold" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                          </Border>
-                          <TextBlock Text="NO COVER · 2:3 (480×720)" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                        </StackPanel>
-                        <Image x:Name="DetailCoverImage" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality" />
-                      </Panel>
-                    </Border>
-                    <Border Background="Transparent" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" IsHitTestVisible="False" />
-                  </Panel>
+                  <StackPanel Grid.Column="0" Spacing="10" VerticalAlignment="Top">
+                    <Panel x:Name="DetailCoverHost" Width="216" Height="324" HorizontalAlignment="Center">
+                      <Border Background="{DynamicResource PanelInnerBrush}" CornerRadius="10" ClipToBounds="True">
+                        <Panel>
+                          <StackPanel x:Name="DetailCoverFallback" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+                            <Border Width="62" Height="62" CornerRadius="14" Background="{DynamicResource SidebarActiveBgBrush}" BorderBrush="{DynamicResource SidebarActiveBorderBrush}" BorderThickness="1" HorizontalAlignment="Center">
+                              <TextBlock x:Name="DetailMonogramText" Text="DR" FontSize="20" FontWeight="ExtraBold" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="NO COVER · 2:3 (480×720)" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+                          </StackPanel>
+                          <Image x:Name="DetailCoverImage" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                        </Panel>
+                      </Border>
+                      <Border Background="Transparent" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" IsHitTestVisible="False" />
+                    </Panel>
+                    <Button x:Name="DetailEditCoverBtn" Classes="secondaryPillBtn" Content="Edit Cover in Art Studio" HorizontalAlignment="Stretch" Click="OnEditBookCoverInStudioClicked" />
+                  </StackPanel>
 
                   <Border x:Name="DetailMetaCard" Grid.Column="2" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="18,16" VerticalAlignment="Top" SizeChanged="OnDetailMetaCardSizeChanged">
                     <StackPanel Spacing="12">
@@ -471,22 +484,20 @@
                           </StackPanel>
                         </Border>
                         <Border Grid.Column="4" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,8">
-                          <StackPanel Spacing="2">
-                            <TextBlock Text="PROGRESS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                            <TextBlock x:Name="KvProgressText" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                          </StackPanel>
+                          <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                              <TextBlock Text="PROGRESS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                              <TextBlock x:Name="KvProgressText" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                              <Button x:Name="DetailMarkFinishedBtn" Classes="secondaryPillBtn" MinHeight="24" Height="24" Padding="8,0" FontSize="10.5" Content="Finish" ToolTip.Tip="Mark as 100% finished" Click="OnDetailMarkFinishedClicked" />
+                              <Button x:Name="DetailResetProgressBtn" Classes="secondaryPillBtn" MinHeight="24" Height="24" Padding="8,0" FontSize="10.5" Content="Reset" ToolTip.Tip="Reset progress to 0% unread" IsVisible="False" Click="OnDetailResetProgressClicked" />
+                            </StackPanel>
+                          </Grid>
                         </Border>
                       </Grid>
                       <Border Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,9">
                         <StackPanel Spacing="8">
-                          <Grid ColumnDefinitions="Auto,*,Auto">
-                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                              <Button x:Name="DetailCatUnsetBtn" Classes="tagChipBtn active" Tag="" Content="Unset" Click="OnDetailCategoryClicked" />
-                              <Button x:Name="DetailCatFictionBtn" Classes="tagChipBtn" Tag="Fiction" Content="Fiction" Click="OnDetailCategoryClicked" />
-                              <Button x:Name="DetailCatNonfictionBtn" Classes="tagChipBtn" Tag="Nonfiction" Content="Nonfiction" Click="OnDetailCategoryClicked" />
-                            </StackPanel>
-                            <Button x:Name="DetailAutoFillMetaBtn" Grid.Column="2" Classes="secondaryPillBtn" MinHeight="26" Height="26" Padding="10,2" FontSize="11" Content="Auto-Fill" Click="OnDetailAutoFillMetaClicked" />
-                          </Grid>
                           <Grid ColumnDefinitions="*,10,116">
                             <StackPanel Grid.Column="0" Spacing="3">
                               <TextBlock Text="DEWEY STACK" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
@@ -501,10 +512,6 @@
                             <TextBlock Text="GENRES / TOPICS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
                             <TextBox x:Name="MetaGenresBox" Classes="darkBox" MinHeight="30" Height="30" Padding="8,4" FontSize="11.5" Watermark="e.g. Philosophy, Sci-Fi, History (comma-separated)" LostFocus="OnMetaGenresLostFocus" KeyDown="OnMetaGenresKeyDown" />
                           </StackPanel>
-                          <StackPanel Spacing="4">
-                            <TextBlock Text="CUSTOM STACKS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                            <WrapPanel x:Name="DetailCollectionsWrapPanel" Orientation="Horizontal" />
-                          </StackPanel>
                         </StackPanel>
                       </Border>
                       <Border Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,8">
@@ -515,230 +522,123 @@
                           </StackPanel>
                           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <Button x:Name="DetailQueueToggleBtn" Classes="secondaryPillBtn" Content="Queue for Picco" IsVisible="False" Click="OnDetailQueueToggleClicked" />
-                            <Button x:Name="DetailSyncActionBtn" Classes="primaryPillBtn" Content="Send to Device" IsVisible="False" Click="OnDetailSyncActionClicked" />
                             <Button x:Name="DetailRemoveDeviceBtn" Classes="secondaryPillBtn" Content="Remove from Device" IsVisible="False" Click="OnDetailRemoveFromDeviceClicked" />
                           </StackPanel>
                         </Grid>
                       </Border>
-                      <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
-                        <Button Grid.Column="0" Classes="secondaryPillBtn" Content="Edit Cover in Art Studio" HorizontalAlignment="Left" Click="OnEditBookCoverInStudioClicked" />
-                        <Button x:Name="SaveMetaBtn" Grid.Column="1" Classes="primaryPillBtn" Content="Save Metadata" HorizontalAlignment="Right" Click="OnSaveMetadataClicked" />
-                      </Grid>
+                      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,2,0,0">
+                        <Button x:Name="DetailSyncActionBtn" Classes="secondaryPillBtn" Content="Update on Device" IsVisible="False" Click="OnDetailSyncActionClicked" />
+                        <Button x:Name="SaveMetaBtn" Classes="primaryPillBtn" Content="Save Metadata" Click="OnSaveMetadataClicked" />
+                      </StackPanel>
                     </StackPanel>
                   </Border>
                 </Grid>
               </ScrollViewer>
 
             <!-- VIEW 2B: ART DETAIL WORKSPACE -->
-            <Grid x:Name="ArtDetailView" IsVisible="False" RowDefinitions="Auto,*" Margin="20,14,20,0">
-              <!-- Hero Card -->
-              <Border Grid.Row="0" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" ClipToBounds="True" Margin="0,0,0,12">
-                <Panel>
-                  <Image x:Name="ArtHeroBackdropImage" IsVisible="False" Stretch="UniformToFill" Opacity="0.22" MaxHeight="116" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
-                  <Border x:Name="ArtHeroScrimBorder" IsHitTestVisible="False">
-                    <Border.Background>
-                      <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
-                        <GradientStop Color="#8C18181B" Offset="0.0" />
-                        <GradientStop Color="#EC18181B" Offset="0.7" />
-                        <GradientStop Color="#FC18181B" Offset="1.0" />
-                      </LinearGradientBrush>
-                    </Border.Background>
-                  </Border>
-
-                  <Grid ColumnDefinitions="Auto,*,Auto" Margin="14,11,14,11">
-                    <Border Grid.Column="0" Width="38" Height="63" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="5" ClipToBounds="True" Margin="0,0,12,0">
+            <ScrollViewer x:Name="ArtDetailView" IsVisible="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <Grid ColumnDefinitions="Auto,18,*" Margin="20,18,20,22" VerticalAlignment="Top">
+                <StackPanel Grid.Column="0" Spacing="10" VerticalAlignment="Top">
+                  <Panel x:Name="ArtDetailPreviewHost" Width="210" Height="350" HorizontalAlignment="Center">
+                    <Border Background="#F4F4F0" CornerRadius="10" ClipToBounds="True">
                       <Panel>
-                        <TextBlock x:Name="ArtHeroMiniFallback" Text="OPG" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <Image x:Name="ArtHeroMiniImage" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                        <TextBlock x:Name="ArtDetailPreviewFallback" Text="OPG · 480×800" FontSize="11" FontWeight="SemiBold" Foreground="#666666" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Image x:Name="ArtDetailPreviewImage" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality" />
                       </Panel>
                     </Border>
-
-                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                      <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock x:Name="ArtHeroTitleText" Text="wallpaper.opg" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="580" />
-                        <Border Background="#111D35" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="4" Padding="7,2" VerticalAlignment="Center">
-                          <TextBlock Text="OPG" FontSize="9.5" FontWeight="ExtraBold" Foreground="#93C5FD" />
-                        </Border>
-                        <Border x:Name="ArtHeroActiveBadge" IsVisible="False" Background="#0B291E" BorderBrush="#10B981" BorderThickness="1" CornerRadius="4" Padding="7,2" VerticalAlignment="Center">
-                          <TextBlock x:Name="ArtHeroActiveBadgeText" Text="ACTIVE SLEEP" FontSize="9.5" FontWeight="ExtraBold" Foreground="#6EE7B7" />
-                        </Border>
-                      </StackPanel>
-                      <TextBlock x:Name="ArtHeroSubtitleText" Text="480×800" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
-                    </StackPanel>
-
-                    <Button x:Name="ArtDetailSyncBtn" Grid.Column="2" Classes="primaryPillBtn" Content="Send to Picco" IsEnabled="False" VerticalAlignment="Center" Click="OnArtDetailSyncActionClicked" />
-                  </Grid>
-                </Panel>
-              </Border>
-
-              <!-- Details Body -->
-              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <Grid ColumnDefinitions="234,18,*" Margin="0,0,0,22">
-                  <Border Grid.Column="0" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="13" VerticalAlignment="Top">
-                    <StackPanel Spacing="10">
-                      <Border Width="204" Height="340" Background="#F4F4F0" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="8" ClipToBounds="True" HorizontalAlignment="Center">
-                        <Panel>
-                          <TextBlock x:Name="ArtDetailPreviewFallback" Text="OPG · 480×800" FontSize="11" FontWeight="SemiBold" Foreground="#666666" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                          <Image x:Name="ArtDetailPreviewImage" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality" />
-                        </Panel>
-                      </Border>
-                      <Button Classes="primaryPillBtn" Content="Edit in Art Studio" HorizontalAlignment="Stretch" Click="OnArtDetailEditInStudioClicked" />
-                      <Button x:Name="ArtDetailRemovePiccoBtn" Classes="secondaryPillBtn" Content="Remove from Picco" IsVisible="False" HorizontalAlignment="Stretch" Click="OnArtDetailRemoveFromPiccoClicked" />
-                      <Button Classes="dangerPillBtn" Content="Delete from Library" HorizontalAlignment="Stretch" Click="OnArtDetailDeleteClicked" />
-                    </StackPanel>
-                  </Border>
-
-                  <Border Grid.Column="2" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="18,16" VerticalAlignment="Top">
-                    <StackPanel Spacing="12">
-                      <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Grid.Column="0" Text="IMAGE DETAILS" FontSize="11" FontWeight="Bold" LetterSpacing="0.8" Foreground="{DynamicResource AccentBrush}" />
-                        <TextBlock x:Name="ArtRenameSavedText" Grid.Column="1" Text="" FontSize="11.5" FontWeight="SemiBold" Foreground="#10B981" />
-                      </Grid>
-                      <StackPanel Spacing="4">
-                        <TextBlock Text="Filename (.opg)" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                        <Grid ColumnDefinitions="*,10,Auto">
-                          <TextBox x:Name="ArtDetailNameBox" Grid.Column="0" Classes="darkBox" />
-                          <Button x:Name="ArtRenameBtn" Grid.Column="2" Classes="secondaryPillBtn" Content="Rename" Click="OnArtDetailRenameClicked" />
-                        </Grid>
-                      </StackPanel>
-                      <Grid ColumnDefinitions="*,10,*,10,*">
-                        <Border Grid.Column="0" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,8">
-                          <StackPanel Spacing="2">
-                            <TextBlock Text="FORMAT" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                            <TextBlock Text="OPG · 480×800" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                          </StackPanel>
-                        </Border>
-                        <Border Grid.Column="2" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,8">
-                          <StackPanel Spacing="2">
-                            <TextBlock Text="FILE SIZE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                            <TextBlock x:Name="ArtKvSizeText" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                          </StackPanel>
-                        </Border>
-                        <Border Grid.Column="4" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,8">
-                          <StackPanel Spacing="2">
-                            <TextBlock Text="ORIGINAL MASTER" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                            <TextBlock x:Name="ArtKvMasterText" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                          </StackPanel>
-                        </Border>
-                      </Grid>
-                      <Border Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,8">
-                        <StackPanel Spacing="3">
-                          <TextBlock Text="PICCO SYNC STATUS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                          <TextBlock x:Name="ArtKvSyncText" Text="Local Library" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                          <TextBlock x:Name="ArtKvPathText" Text="" FontFamily="Consolas, monospace" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
-                        </StackPanel>
-                      </Border>
-                      <Border Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="12,10">
-                        <StackPanel Spacing="6">
-                          <TextBlock Text="SLEEP SCREEN ASSIGNMENT" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                          <TextBlock x:Name="ArtSleepAssignHintText"
-                                     Text="Assign this image to your Picco's Menu sleep (replaces BOOX ads), Book sleep (replaces cactuses), or Power-Off screen."
-                                     FontSize="11.5"
-                                     Foreground="{DynamicResource TextMutedBrush}"
-                                     TextWrapping="Wrap" />
-                          <WrapPanel Orientation="Horizontal" Margin="0,4,0,0">
-                            <Button x:Name="ArtSetMenuSleepBtn" Classes="secondaryPillBtn" Content="Menu Sleep" Tag="menu" Margin="0,0,8,6" Click="OnArtDetailAssignSleepClicked" />
-                            <Button x:Name="ArtSetBookSleepBtn" Classes="secondaryPillBtn" Content="Book Sleep" Tag="book" Margin="0,0,8,6" Click="OnArtDetailAssignSleepClicked" />
-                            <Button x:Name="ArtSetBothSleepBtn" Classes="primaryPillBtn" Content="Set Both" Tag="both" Margin="0,0,8,6" Click="OnArtDetailAssignSleepClicked" />
-                            <Button x:Name="ArtSetPowerOffBtn" Classes="secondaryPillBtn" Content="Power-Off" Tag="poweroff" Margin="0,0,0,6" Click="OnArtDetailAssignSleepClicked" />
-                          </WrapPanel>
-                        </StackPanel>
-                      </Border>
-                    </StackPanel>
-                  </Border>
-                </Grid>
-              </ScrollViewer>
-            </Grid>
-
-            <!-- VIEW 3: DEVICE HUB (Top Switch: Home / Books / Images) -->
-            <Grid x:Name="DeviceView" IsVisible="False" RowDefinitions="Auto,*,Auto">
-              <Border Grid.Row="0" HorizontalAlignment="Center" Margin="20,12,20,0" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="9" Padding="3">
-                <StackPanel Orientation="Horizontal" Spacing="2">
-                  <Button x:Name="DevSegHomeBtn" Classes="segSwitchBtn active" Tag="home" Content="Home" Click="OnDeviceTabClicked" />
-                  <Button x:Name="DevSegBooksBtn" Classes="segSwitchBtn" Tag="books" Content="Books" Click="OnDeviceTabClicked" />
-                  <Button x:Name="DevSegImagesBtn" Classes="segSwitchBtn" Tag="images" Content="Images" Click="OnDeviceTabClicked" />
+                    <Border Background="Transparent" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" IsHitTestVisible="False" />
+                  </Panel>
+                  <Button x:Name="ArtDetailEditBtn" Classes="secondaryPillBtn" Content="Edit in Art Studio" HorizontalAlignment="Stretch" Click="OnArtDetailEditInStudioClicked" />
                 </StackPanel>
-              </Border>
-              <Panel Grid.Row="1">
-                <!-- Device Sub-Panel 0: Home (Stats KPI Row + Reading Shelves) -->
-                <ScrollViewer x:Name="DevHomePanel" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                  <StackPanel Margin="20,16,20,24" Spacing="20">
-                    <!-- Compact disconnected card when Picco isn't plugged in -->
-                    <Border x:Name="DevHomeDisconnectedCard"
-                            IsVisible="False"
-                            Background="{DynamicResource BgCardBrush}"
-                            BorderBrush="{DynamicResource BorderBrushToken}"
-                            BorderThickness="1"
-                            CornerRadius="12"
-                            Padding="20,16">
-                      <Grid ColumnDefinitions="Auto,*,Auto">
-                        <Border Grid.Column="0" Width="40" Height="40" CornerRadius="20" Background="{DynamicResource DangerBgBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" Margin="0,0,14,0" VerticalAlignment="Center">
-                          <TextBlock Text="!" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource DangerFgBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                          <TextBlock Text="BOOX Picco Disconnected" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                          <TextBlock Text="Connect via USB Transfer Mode to view live stats and sync." FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+
+                <Border x:Name="ArtDetailMetaCard" Grid.Column="2" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="10" Padding="18,16" VerticalAlignment="Top" SizeChanged="OnArtDetailMetaCardSizeChanged">
+                  <StackPanel Spacing="12">
+                    <StackPanel Spacing="4">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Grid.Column="0" Text="Filename (.opg)" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="ArtRenameSavedText" Grid.Column="1" Text="" FontSize="11.5" FontWeight="SemiBold" Foreground="#10B981" VerticalAlignment="Center" />
+                      </Grid>
+                      <TextBox x:Name="ArtDetailNameBox" Classes="darkBox" KeyDown="OnArtDetailNameKeyDown" />
+                    </StackPanel>
+                    <Grid ColumnDefinitions="*,10,*,10,*">
+                      <Border Grid.Column="0" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,8">
+                        <StackPanel Spacing="2">
+                          <TextBlock Text="FORMAT" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                          <TextBlock Text="OPG · 480×800" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                          <Button x:Name="DevRetryScanBtn" Classes="primaryPillBtn" Content="↻ Retry Scan" Click="OnRefreshClicked" />
-                          <Button Classes="secondaryPillBtn" Content="Go to Stacks" Click="OnOpenLibraryTabClicked" />
+                      </Border>
+                      <Border Grid.Column="2" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,8">
+                        <StackPanel Spacing="2">
+                          <TextBlock Text="FILE SIZE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                          <TextBlock x:Name="ArtKvSizeText" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </StackPanel>
+                      </Border>
+                      <Border Grid.Column="4" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,8">
+                        <StackPanel Spacing="2">
+                          <TextBlock Text="ORIGINAL MASTER" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                          <TextBlock x:Name="ArtKvMasterText" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </StackPanel>
+                      </Border>
+                    </Grid>
+                    <Border Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,8">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,10,0">
+                          <TextBlock Text="ON DEVICE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                          <TextBlock x:Name="ArtKvSyncText" Text="Local Library" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="Select synced images on your Picco under Settings → Screensaver." FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                          <Button x:Name="ArtDetailSendDeviceBtn" Classes="secondaryPillBtn" Content="Send to Picco" IsVisible="False" Click="OnArtDetailSyncActionClicked" />
+                          <Button x:Name="ArtDetailRemovePiccoBtn" Classes="secondaryPillBtn" Content="Remove from Device" IsVisible="False" Click="OnArtDetailRemoveFromPiccoClicked" />
                         </StackPanel>
                       </Grid>
                     </Border>
-
-                    <!-- Reading Stats KPI Row -->
-                    <Grid x:Name="StatsKpiGrid" ColumnDefinitions="*,12,*,12,*,12,*" />
-
-                    <!-- Device Reading Shelves (In Progress / Haven't Touched / Finished) -->
-                    <StackPanel x:Name="DevHomeShelvesPanel" Spacing="24" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,2,0,0">
+                      <Button x:Name="ArtDetailUpdateDeviceBtn" Classes="secondaryPillBtn" Content="Update on Device" IsVisible="False" Click="OnArtDetailSyncActionClicked" />
+                      <Button x:Name="ArtRenameBtn" Classes="primaryPillBtn" Content="Save Name" Click="OnArtDetailRenameClicked" />
+                    </StackPanel>
                   </StackPanel>
-                </ScrollViewer>
+                </Border>
+              </Grid>
+            </ScrollViewer>
 
-                <!-- Device Sub-Panel 1: Books / Images Grids -->
-                <Panel x:Name="DevTransferPanel" IsVisible="False">
-                  <!-- Disconnected Card Host -->
-                  <ScrollViewer x:Name="DevDisconnectedHost" IsVisible="False" VerticalScrollBarVisibility="Auto">
-                    <StackPanel HorizontalAlignment="Center" Margin="20,38">
-                      <Border Width="380" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="1" CornerRadius="12" Padding="24,22">
-                        <StackPanel Spacing="12" HorizontalAlignment="Center">
-                          <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource DangerBgBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" HorizontalAlignment="Center">
-                            <TextBlock Text="!" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource DangerFgBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                          </Border>
-                          <TextBlock Text="BOOX Picco Disconnected" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" />
-                          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,2,0,0">
-                            <Button Classes="primaryPillBtn" Content="↻ Retry Scan" Click="OnRefreshClicked" />
-                            <Button Classes="secondaryPillBtn" Content="Go to Stacks" Click="OnOpenLibraryTabClicked" />
-                          </StackPanel>
-                        </StackPanel>
+            <!-- VIEW 3: DEVICE HUB (Unified Lite View: Stats -> Books Row -> Images Row) -->
+            <Grid x:Name="DeviceView" IsVisible="False" RowDefinitions="*,Auto">
+              <ScrollViewer x:Name="DevHomePanel" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="20,16,20,24" Spacing="20">
+                  <!-- Compact disconnected card when Picco isn't plugged in -->
+                  <Border x:Name="DevHomeDisconnectedCard"
+                          IsVisible="False"
+                          Background="{DynamicResource BgCardBrush}"
+                          BorderBrush="{DynamicResource BorderBrushToken}"
+                          BorderThickness="1"
+                          CornerRadius="12"
+                          Padding="20,16">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <Border Grid.Column="0" Width="40" Height="40" CornerRadius="20" Background="{DynamicResource DangerBgBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" Margin="0,0,14,0" VerticalAlignment="Center">
+                        <TextBlock Text="!" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource DangerFgBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                       </Border>
-                    </StackPanel>
-                  </ScrollViewer>
+                      <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="BOOX Picco Disconnected" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="Connect via USB Transfer Mode to view live stats and sync." FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button x:Name="DevRetryScanBtn" Classes="primaryPillBtn" Content="↻ Retry Scan" Click="OnRefreshClicked" />
+                        <Button Classes="secondaryPillBtn" Content="Go to Stacks" Click="OnOpenLibraryTabClicked" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
 
-                  <!-- Connected On-Device Card Grid -->
-                  <Grid x:Name="DevConnectedTransferGrid" RowDefinitions="Auto,*">
-                    <StackPanel x:Name="DevBooksSortStrip" Grid.Row="0" Orientation="Horizontal" Spacing="5" HorizontalAlignment="Right" Margin="20,10,20,0" IsVisible="False">
-                      <Button x:Name="DevSortTitleBtn" Classes="filterBtn active" Tag="title" MinHeight="28" Height="28" Padding="9,2" FontSize="11.5" Content="Title ↑" Click="OnDevSortClicked" />
-                      <Button x:Name="DevSortAuthorBtn" Classes="filterBtn" Tag="author" MinHeight="28" Height="28" Padding="9,2" FontSize="11.5" Content="Author ↕" Click="OnDevSortClicked" />
-                      <Button x:Name="DevSortProgressBtn" Classes="filterBtn" Tag="progress" MinHeight="28" Height="28" Padding="9,2" FontSize="11.5" Content="Progress ↕" Click="OnDevSortClicked" />
-                    </StackPanel>
+                  <!-- Reading Stats KPI Row -->
+                  <Grid x:Name="StatsKpiGrid" ColumnDefinitions="*,12,*,12,*,12,*" />
 
-                    <Panel Grid.Row="1">
-                      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="20,12,6,0">
-                        <WrapPanel x:Name="DeviceCardsWrapPanel" Orientation="Horizontal" Margin="0,2,0,16" />
-                      </ScrollViewer>
-
-                      <ContentControl x:Name="DevCardsEmptyHost"
-                                      IsVisible="False"
-                                      HorizontalAlignment="Center"
-                                      VerticalAlignment="Center"
-                                      Margin="0,0,0,16" />
-                    </Panel>
-                  </Grid>
-                </Panel>
-              </Panel>
+                  <!-- Unified Device Shelves (Books Row -> Images Row) -->
+                  <StackPanel x:Name="DevHomeShelvesPanel" Spacing="24" />
+                </StackPanel>
+              </ScrollViewer>
 
               <!-- Sticky Simple Storage & Sync Bar -->
-              <Border x:Name="TransferBarBorder" Grid.Row="2" IsVisible="False" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="0,1,0,0" Padding="20,10">
+              <Border x:Name="TransferBarBorder" Grid.Row="1" IsVisible="False" Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderBrushToken}" BorderThickness="0,1,0,0" Padding="20,10">
                 <Panel>
                   <Grid x:Name="TransferIdleRow" ColumnDefinitions="Auto,*,Auto">
                     <TextBlock x:Name="DevStorageBarText"
@@ -945,7 +845,7 @@
 
                     <!-- Sleep-mode footer -->
                     <StackPanel x:Name="ArtSleepFooterPanel" IsVisible="False" Spacing="10">
-                      <CheckBox x:Name="ArtPushAndActivateCheck" Content="Also push &amp; set as Menu + Book sleep on connected Picco" IsChecked="False" />
+                      <CheckBox x:Name="ArtPushAndActivateCheck" Content="Also copy to connected Picco (/images/)" IsChecked="False" />
                       <Button x:Name="ArtSaveSleepBtn" Classes="primaryPillBtn" Content="Save .opg to Images" IsEnabled="False" HorizontalAlignment="Right" Click="OnArtSaveSleepClicked" />
                     </StackPanel>
                   </StackPanel>
@@ -1132,56 +1032,31 @@
                     </Border>
                   </StackPanel>
 
-                  <!-- Section 4: BOOX Picco Device Settings -->
+                  <!-- Section 4: BOOX Picco Device -->
                   <StackPanel x:Name="SettingsSecDevice" Spacing="9">
-                    <Grid ColumnDefinitions="*,Auto" Margin="2,0">
-                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                        <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z" />
-                        <TextBlock Text="BOOX Picco Device" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                      </StackPanel>
-                      <TextBlock Grid.Column="1" Text=".onyx/settings.json" FontFamily="Consolas, monospace" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="9" Margin="2,0">
+                      <PathIcon Width="16" Height="16" Foreground="{DynamicResource AccentBrush}" Data="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z" />
+                      <TextBlock Text="BOOX Picco Device" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    </StackPanel>
                     <Border Classes="settingsCard">
                       <StackPanel Spacing="12">
-                        <Grid ColumnDefinitions="*,14,*">
-                          <StackPanel Grid.Column="0" Spacing="5">
-                            <TextBlock Text="Book Sleep Screen Mode" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <ComboBox x:Name="SetSleepModeCombo" Classes="darkCombo" HorizontalAlignment="Stretch">
-                              <ComboBoxItem Content="Current Book Cover / Default" />
-                              <ComboBoxItem Content="Custom Book Sleep Image (.opg)" />
-                            </ComboBox>
-                          </StackPanel>
-                          <StackPanel Grid.Column="2" Spacing="5">
-                            <TextBlock Text="Menu Sleep Image (replaces BOOX ads)" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <ComboBox x:Name="SetMenuSleepCombo" Classes="darkCombo" HorizontalAlignment="Stretch" />
-                          </StackPanel>
-                        </Grid>
-                        <Grid ColumnDefinitions="*,14,*">
-                          <StackPanel Grid.Column="0" Spacing="5">
-                            <TextBlock Text="In-Book Sleep Image (replaces cactuses)" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <ComboBox x:Name="SetReaderSleepCombo" Classes="darkCombo" HorizontalAlignment="Stretch" />
-                          </StackPanel>
-                          <StackPanel Grid.Column="2" Spacing="5">
-                            <TextBlock Text="Power-Off Image" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <ComboBox x:Name="SetPowerOffCombo" Classes="darkCombo" HorizontalAlignment="Stretch" />
-                          </StackPanel>
-                        </Grid>
-                        <Grid ColumnDefinitions="*,14,*">
-                          <StackPanel Grid.Column="0" Spacing="5">
-                            <TextBlock Text="Refresh Frequency (pages)" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <TextBox x:Name="SetRefreshBox" Classes="darkBox" />
-                          </StackPanel>
-                          <StackPanel Grid.Column="2" Spacing="5">
-                            <TextBlock Text="Sleep Timeout Index" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <TextBox x:Name="SetTimeoutBox" Classes="darkBox" />
-                          </StackPanel>
-                        </Grid>
-                        <StackPanel Orientation="Horizontal" Spacing="24" Margin="0,2,0,0">
-                          <CheckBox x:Name="SetShowTitleCheck" Content="Show Status Bar Book Title" />
-                          <CheckBox x:Name="SetHideBattCheck" Content="Hide Battery Percentage" />
-                        </StackPanel>
+                        <Border x:Name="PendingSettingsBadge" IsVisible="False" Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="7" Padding="11,8">
+                          <TextBlock Text="Queued settings will apply automatically on next Sync Device." FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" />
+                        </Border>
                         <Border Classes="settingsInfoBox">
-                          <TextBlock Text="Tip: Safely eject USB and restart (power off → on) your Picco if exiting USB mode resets settings from device memory."
+                          <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="3" Margin="0,0,12,0" VerticalAlignment="Center">
+                              <TextBlock x:Name="VaultStatusTitleText" Text="Reading State &amp; Streak Vault" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                              <TextBlock x:Name="VaultSummaryText" Text="No backup yet — connect your Picco to back up streaks and progress." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                              <Button x:Name="VaultBackupNowBtn" Classes="secondaryPillBtn" MinHeight="28" Height="28" Padding="10,2" FontSize="11.5" Content="Backup Now" Click="OnBackupVaultNowClicked" />
+                              <Button x:Name="VaultRestoreBtn" Classes="secondaryPillBtn" MinHeight="28" Height="28" Padding="10,2" FontSize="11.5" Content="Restore to Picco" Click="OnRestoreVaultClicked" />
+                            </StackPanel>
+                          </Grid>
+                        </Border>
+                        <Border Classes="settingsInfoBox">
+                          <TextBlock Text="Sleep &amp; Power-Off screens are selected directly on your Picco under Settings → Screensaver after syncing images from Pocket Stacks."
                                      FontSize="11.5"
                                      Foreground="{DynamicResource TextMutedBrush}"
                                      TextWrapping="Wrap" />
@@ -1190,7 +1065,7 @@
                     </Border>
                   </StackPanel>
 
-                  <!-- Section 4: Reader Defaults -->
+                  <!-- Section 4: Reader Defaults (Visual Reader Studio) -->
                   <StackPanel x:Name="SettingsSecReader" Spacing="9">
                     <Grid ColumnDefinitions="*,Auto" Margin="2,0">
                       <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
@@ -1200,29 +1075,89 @@
                       <TextBlock Grid.Column="1" Text="reader_config.json" FontFamily="Consolas, monospace" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                     </Grid>
                     <Border Classes="settingsCard">
-                      <StackPanel Spacing="12">
-                        <Grid ColumnDefinitions="*,14,*,14,*,14,*">
-                          <StackPanel Grid.Column="0" Spacing="5">
-                            <TextBlock Text="Default Font Size" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <TextBox x:Name="SetFontSizeBox" Classes="darkBox" />
+                      <StackPanel Spacing="14">
+                        <!-- One-click presets -->
+                        <StackPanel Spacing="6">
+                          <TextBlock Text="PROFILES" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                          <WrapPanel Orientation="Horizontal">
+                            <Button Classes="secondaryPillBtn" MinHeight="28" Height="28" Padding="11,2" FontSize="11.5" Margin="0,0,7,4" Content="Daylight Crisp" Tag="daylight" Click="OnReaderPresetClicked" />
+                            <Button Classes="secondaryPillBtn" MinHeight="28" Height="28" Padding="11,2" FontSize="11.5" Margin="0,0,7,4" Content="Bedtime Dark" Tag="bedtime" Click="OnReaderPresetClicked" />
+                            <Button Classes="secondaryPillBtn" MinHeight="28" Height="28" Padding="11,2" FontSize="11.5" Margin="0,0,7,4" Content="Compact Dense" Tag="compact" Click="OnReaderPresetClicked" />
+                            <Button Classes="secondaryPillBtn" MinHeight="28" Height="28" Padding="11,2" FontSize="11.5" Margin="0,0,7,4" Content="Big &amp; Relaxed" Tag="relaxed" Click="OnReaderPresetClicked" />
+                            <Button Classes="secondaryPillBtn" MinHeight="28" Height="28" Padding="11,2" FontSize="11.5" Margin="0,0,0,4" Content="Distraction-Free" Tag="focus" Click="OnReaderPresetClicked" />
+                          </WrapPanel>
+                        </StackPanel>
+
+                        <Grid ColumnDefinitions="212,18,*">
+                          <!-- Left: Live 480x800 E-Ink Preview Bezel -->
+                          <StackPanel Grid.Column="0" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Top">
+                            <Border Background="#24262B" BorderBrush="#3A3D46" BorderThickness="1" CornerRadius="14" Padding="10,12">
+                              <Border Width="186" Height="310" CornerRadius="3" ClipToBounds="True" Background="#F4F3EE">
+                                <Image x:Name="ReaderPreviewImage" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                              </Border>
+                            </Border>
+                            <TextBlock Text="Live 480×800 E-Ink Preview" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
                           </StackPanel>
-                          <StackPanel Grid.Column="2" Spacing="5">
-                            <TextBlock Text="Embolden Level" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <TextBox x:Name="SetEmboldenBox" Classes="darkBox" />
-                          </StackPanel>
-                          <StackPanel Grid.Column="4" Spacing="5">
-                            <TextBlock Text="Line Height Level" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <TextBox x:Name="SetLineHeightBox" Classes="darkBox" />
-                          </StackPanel>
-                          <StackPanel Grid.Column="6" Spacing="5">
-                            <TextBlock Text="Screen Margin Level" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <TextBox x:Name="SetMarginBox" Classes="darkBox" />
+
+                          <!-- Right: Controls -->
+                          <StackPanel Grid.Column="2" Spacing="10" VerticalAlignment="Top">
+                            <StackPanel Spacing="4">
+                              <TextBlock Text="Reading Font" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                              <ComboBox x:Name="SetReaderFontCombo" Classes="darkCombo" HorizontalAlignment="Stretch" SelectionChanged="OnReaderStudioControlChanged" />
+                            </StackPanel>
+
+                            <StackPanel Spacing="2">
+                              <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Text="Font Size" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <TextBlock x:Name="SetFontSizeValText" Grid.Column="1" Text="19" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                              </Grid>
+                              <Slider x:Name="SetFontSizeSlider" Minimum="12" Maximum="32" Value="19" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnReaderStudioSliderChanged" />
+                            </StackPanel>
+
+                            <Grid ColumnDefinitions="*,14,*">
+                              <StackPanel Grid.Column="0" Spacing="2">
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <TextBlock Grid.Column="0" Text="Embolden" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                  <TextBlock x:Name="SetEmboldenValText" Grid.Column="1" Text="2" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Grid>
+                                <Slider x:Name="SetEmboldenSlider" Minimum="0" Maximum="5" Value="2" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnReaderStudioSliderChanged" />
+                              </StackPanel>
+                              <StackPanel Grid.Column="2" Spacing="2">
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <TextBlock Grid.Column="0" Text="Line Height" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                  <TextBlock x:Name="SetLineHeightValText" Grid.Column="1" Text="2" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Grid>
+                                <Slider x:Name="SetLineHeightSlider" Minimum="0" Maximum="5" Value="2" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnReaderStudioSliderChanged" />
+                              </StackPanel>
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,14,*">
+                              <StackPanel Grid.Column="0" Spacing="2">
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <TextBlock Grid.Column="0" Text="Paragraph Spacing" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                  <TextBlock x:Name="SetParaSpacingValText" Grid.Column="1" Text="2" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Grid>
+                                <Slider x:Name="SetParaSpacingSlider" Minimum="0" Maximum="5" Value="2" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnReaderStudioSliderChanged" />
+                              </StackPanel>
+                              <StackPanel Grid.Column="2" Spacing="2">
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <TextBlock Grid.Column="0" Text="Screen Margin" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                  <TextBlock x:Name="SetMarginValText" Grid.Column="1" Text="2" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Grid>
+                                <Slider x:Name="SetMarginSlider" Minimum="0" Maximum="5" Value="2" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnReaderStudioSliderChanged" />
+                              </StackPanel>
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,Auto,Auto" Margin="0,2,0,0">
+                              <CheckBox x:Name="SetIndentCheck" Grid.Row="0" Grid.Column="0" Content="First-Line Indent" IsCheckedChanged="OnReaderStudioControlChanged" Margin="0,0,0,4" />
+                              <CheckBox x:Name="SetHyphenCheck" Grid.Row="0" Grid.Column="2" Content="Hyphenation" IsCheckedChanged="OnReaderStudioControlChanged" Margin="0,0,0,4" />
+                              <CheckBox x:Name="SetTouchTurnCheck" Grid.Row="1" Grid.Column="0" Content="Touch Page Turning" IsCheckedChanged="OnReaderStudioControlChanged" Margin="0,0,0,4" />
+                              <CheckBox x:Name="SetNightModeCheck" Grid.Row="1" Grid.Column="2" Content="Night Mode (Inverted)" IsCheckedChanged="OnReaderStudioControlChanged" Margin="0,0,0,4" />
+                              <CheckBox x:Name="SetReaderStatusBarCheck" Grid.Row="2" Grid.Column="0" Content="Show Reading Status Bar" IsCheckedChanged="OnReaderStudioControlChanged" />
+                              <CheckBox x:Name="SetAntiAliasCheck" Grid.Row="2" Grid.Column="2" Content="Text Anti-Aliasing" IsCheckedChanged="OnReaderStudioControlChanged" />
+                            </Grid>
                           </StackPanel>
                         </Grid>
-                        <StackPanel Orientation="Horizontal" Spacing="24" Margin="0,2,0,0">
-                          <CheckBox x:Name="SetTouchTurnCheck" Content="Enable Touch Page Turning" />
-                          <CheckBox x:Name="SetNightModeCheck" Content="Night Mode (Inverted)" />
-                        </StackPanel>
                       </StackPanel>
                     </Border>
                   </StackPanel>
@@ -1337,17 +1272,26 @@
               <TextBlock Grid.Column="0" Text="Sync BOOX Picco" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
               <Button Grid.Column="1" Classes="secondaryPillBtn" Content="Cancel" Click="OnCloseSyncModalClicked" />
             </Grid>
-            <Border Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,9">
-              <TextBlock x:Name="SyncModalQueueSummaryText" Text="" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+            <Border Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+              <ScrollViewer MaxHeight="190" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="SyncModalSummaryPanel" Spacing="8" />
+              </ScrollViewer>
             </Border>
             <StackPanel x:Name="SyncModalRemoveSection" Spacing="8">
-              <TextBlock Text="Finished with any books on your Picco?" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-              <TextBlock Text="Check books to remove (only 100% finished books are pre-checked). Progress is backed up automatically, and device-only books are copied to your Library first." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
-              <Border Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8">
-                <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
-                  <StackPanel x:Name="SyncExistingBooksListPanel" Spacing="6" />
-                </ScrollViewer>
-              </Border>
+              <Button x:Name="SyncRemoveDropdownBtn" Classes="secondaryPillBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,8" Click="OnToggleSyncRemoveDropdownClicked">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock x:Name="SyncRemoveDropdownLabel" Grid.Column="0" Text="Remove books" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                  <PathIcon x:Name="SyncRemoveChevron" Grid.Column="1" Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Data="M9 6L15 12L9 18" />
+                </Grid>
+              </Button>
+              <StackPanel x:Name="SyncRemoveListContainer" IsVisible="False" Spacing="6">
+                <TextBlock Text="Check books to remove (only 100% finished books are pre-checked). Progress is backed up automatically, and device-only books are copied to your Library first." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+                <Border Background="{DynamicResource PanelInnerBrush}" BorderBrush="{DynamicResource PanelRowBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                  <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="SyncExistingBooksListPanel" Spacing="6" />
+                  </ScrollViewer>
+                </Border>
+              </StackPanel>
             </StackPanel>
             <Grid ColumnDefinitions="*,Auto,8,Auto" Margin="0,2,0,0">
               <Button Grid.Column="1" Classes="secondaryPillBtn" Content="Cancel" Click="OnCloseSyncModalClicked" />

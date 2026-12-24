@@ -92,12 +92,26 @@ public static class DeweyDecimalCatalog
     public static string NormalizeDeweyCode(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return "";
-        string s = raw.Trim();
+        // Strip MARC/OCLC segmentation slashes & apostrophes (e.g. "823/.8" -> "823.8", "128/.54" -> "128.54")
+        string s = raw.Trim().Replace("/", "").Replace("'", "");
         var m = System.Text.RegularExpressions.Regex.Match(s, @"(?<!\d)(\d{3})(?:\.(\d{1,4}))?(?!\d)");
         if (!m.Success) return "";
         string whole = m.Groups[1].Value;
         string frac = m.Groups[2].Success ? m.Groups[2].Value.TrimEnd('0') : "";
         return string.IsNullOrEmpty(frac) ? whole : $"{whole}.{frac}";
+    }
+
+    public static string InferCategoryFromDewey(string? deweyCode)
+    {
+        string norm = NormalizeDeweyCode(deweyCode);
+        if (norm.Length < 3) return "";
+        // Standard fiction DDC divisions: 813/823/833/843/853/863/873/883 + major 89x.x3 fiction
+        if (System.Text.RegularExpressions.Regex.IsMatch(norm, @"^(?:8[1-8]3|89[0-9]\.\d?3)(?:\.|$)"))
+            return "Fiction";
+        // General literature/poetry/essays/criticism/humor (800-899 non-x3) — let subjects decide
+        if (norm[0] == '8')
+            return "";
+        return "Nonfiction";
     }
 
     public static string GetClassCode(string? raw)
@@ -126,6 +140,9 @@ public sealed class LibraryCatalogData
     public Dictionary<string, BookMetaRecord> MetadataByStem { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<BookCollection> Collections { get; set; } = new();
     public List<string> TransferQueueStems { get; set; } = new();
+    public List<string> LastKnownDeviceBookStems { get; set; } = new();
+    public List<string> PendingRemoveBookStems { get; set; } = new();
+    public DateTime? LastDeviceSyncUtc { get; set; }
 }
 
 public sealed record SyncManifestEntry(
@@ -531,6 +548,31 @@ public sealed class PocketLibraryService
         return items;
     }
 
+    private static bool FileBytesEqual(string pathA, string pathB)
+    {
+        try
+        {
+            using var fa = new FileStream(pathA, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var fb = new FileStream(pathB, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (fa.Length != fb.Length) return false;
+            byte[] bufA = new byte[65536];
+            byte[] bufB = new byte[65536];
+            while (true)
+            {
+                int ra = fa.Read(bufA, 0, bufA.Length);
+                int rb = fb.Read(bufB, 0, bufB.Length);
+                if (ra != rb) return false;
+                if (ra == 0) return true;
+                if (!bufA.AsSpan(0, ra).SequenceEqual(bufB.AsSpan(0, rb)))
+                    return false;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static SyncItemStatus CompareStatus(
         SyncItemKind kind,
         string filename,
@@ -546,6 +588,17 @@ public sealed class PocketLibraryService
         if (!inLib && inDev) return SyncItemStatus.DeviceOnly;
         if (libSize != devSize) return SyncItemStatus.Modified;
 
+        // 480x800 .opg wallpapers are fixed-size (502,864 B), so compare bytes directly
+        if (kind == SyncItemKind.Wallpaper &&
+            libPath is not null &&
+            devPath is not null &&
+            File.Exists(libPath) &&
+            File.Exists(devPath))
+        {
+            if (!FileBytesEqual(libPath, devPath))
+                return SyncItemStatus.Modified;
+        }
+
         if (libPath is not null && manifest.TryGetValue(MakeSyncKey(kind, filename), out SyncManifestEntry? m))
         {
             try
@@ -554,6 +607,23 @@ public sealed class PocketLibraryService
                 {
                     long curLibTicks = File.GetLastWriteTimeUtc(libPath).Ticks;
                     if (curLibTicks > m.LibraryMtimeUtcTicks + Fat32MtimeToleranceTicks)
+                        return SyncItemStatus.Modified;
+                }
+            }
+            catch
+            {
+                // Ignore mtime probe failure
+            }
+        }
+        else if (libPath is not null && devPath is not null)
+        {
+            try
+            {
+                if (File.Exists(libPath) && File.Exists(devPath))
+                {
+                    long curLibTicks = File.GetLastWriteTimeUtc(libPath).Ticks;
+                    long curDevTicks = File.GetLastWriteTimeUtc(devPath).Ticks;
+                    if (curLibTicks > curDevTicks + Fat32MtimeToleranceTicks)
                         return SyncItemStatus.Modified;
                 }
             }
@@ -710,7 +780,7 @@ public sealed class PocketLibraryService
         return updated;
     }
 
-    public bool RestoreBookProgressToDevice(string libraryRoot, string deviceRoot, string filename, PiccoDeviceService device)
+    public bool RestoreBookProgressToDevice(string libraryRoot, string deviceRoot, string filename, PiccoDeviceService device, bool forceOverwrite = false)
     {
         string safeName = Path.GetFileName(filename);
         string backupDir = Path.Combine(libraryRoot, "progress", SafeStem(safeName));
@@ -762,8 +832,8 @@ public sealed class PocketLibraryService
         string dstDir = Path.Combine(booksStateDir, targetKey);
         string dstState = Path.Combine(dstDir, "state.json");
 
-        // Never overwrite newer reading progress on device
-        if (File.Exists(dstState))
+        // Never overwrite newer reading progress on device (unless forceOverwrite requested by Vault Restore)
+        if (!forceOverwrite && File.Exists(dstState))
         {
             try
             {
@@ -843,6 +913,7 @@ public sealed class PocketLibraryService
         var manifest = LoadManifest(libraryRoot);
         int pushed = 0, updated = 0, pulled = 0, removed = 0;
         int progBackedUp = 0, progRestored = 0, fontsSynced = 0;
+        bool updatedAnyWallpaper = false;
         var errors = new List<string>();
 
         void RecordManifest(SyncItemKind kind, string filename, string? libPath, string devPath, long fallbackLibSize = 0)
@@ -929,6 +1000,7 @@ public sealed class PocketLibraryService
                                 RecordManifest(op.Kind, safeName, libPath, devPath);
                             }
                             if (op.Kind == SyncItemKind.Font) fontsSynced++;
+                            if (op.Kind == SyncItemKind.Wallpaper) updatedAnyWallpaper = true;
                             if (op.Action == TransferAction.Push) pushed++;
                             else updated++;
                             break;
@@ -981,6 +1053,11 @@ public sealed class PocketLibraryService
         finally
         {
             SaveManifest(libraryRoot, manifest);
+        }
+
+        if (updatedAnyWallpaper)
+        {
+            device.MarkGalleryScanDirty(deviceRoot);
         }
 
         progress?.Invoke(ops.Count, ops.Count, "Done");
@@ -1146,6 +1223,317 @@ public sealed class PocketLibraryService
         return map.Values.OrderByDescending(r => r.FinishedUtc).ToList();
     }
 
+    // --- Manual Progress Override (#5) ---
+
+    public void SetBookProgressLocal(string libraryRoot, string filename, string title, string author, double progressPercent, bool finished)
+    {
+        string safeFn = Path.GetFileName(filename);
+        if (string.IsNullOrWhiteSpace(safeFn)) return;
+        string stem = SafeStem(safeFn);
+        string cleanTitle = string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(safeFn) : title.Trim();
+        string cleanAuthor = string.IsNullOrWhiteSpace(author) ? "Unknown" : author.Trim();
+        double clamped = Math.Clamp(progressPercent, 0.0, 100.0);
+
+        string dstDir = Path.Combine(libraryRoot, "progress", stem);
+        Directory.CreateDirectory(dstDir);
+        string statePath = Path.Combine(dstDir, "state.json");
+
+        JsonObject obj;
+        try
+        {
+            obj = File.Exists(statePath)
+                ? (JsonNode.Parse(File.ReadAllText(statePath, Encoding.UTF8))?.AsObject() ?? new JsonObject())
+                : new JsonObject();
+        }
+        catch
+        {
+            obj = new JsonObject();
+        }
+
+        obj["version"] = 1;
+        obj["path"] = $"/books/{safeFn}";
+        obj["title"] = cleanTitle;
+        obj["author"] = cleanAuthor;
+        obj["progressPercent"] = clamped;
+        obj["finished"] = finished;
+        obj["lastOpenedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (!obj.ContainsKey("pageTurnsTotal")) obj["pageTurnsTotal"] = 0;
+        if (!finished && clamped <= 0.01)
+            obj.Remove("position");
+
+        File.WriteAllText(statePath, obj.ToJsonString(new JsonSerializerOptions { WriteIndented = false, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() }), Encoding.UTF8);
+
+        var finList = LoadFinishedBooks(libraryRoot);
+        if (finished || clamped >= FinishedThresholdPercent)
+        {
+            var existing = finList.FirstOrDefault(r => string.Equals(r.Key, stem, StringComparison.OrdinalIgnoreCase));
+            int turns = existing?.PageTurnsTotal ?? (obj["pageTurnsTotal"]?.GetValue<int>() ?? 0);
+            finList.RemoveAll(r => string.Equals(r.Key, stem, StringComparison.OrdinalIgnoreCase));
+            finList.Add(new FinishedBookRecord(stem, cleanTitle, cleanAuthor, safeFn, Math.Max(existing?.PeakProgressPercent ?? 0, clamped), DateTime.UtcNow, turns));
+            SaveFinishedBooks(libraryRoot, finList);
+        }
+        else if (!finished && clamped <= 0.01)
+        {
+            if (finList.RemoveAll(r => string.Equals(r.Key, stem, StringComparison.OrdinalIgnoreCase)) > 0)
+                SaveFinishedBooks(libraryRoot, finList);
+        }
+    }
+
+    // --- Reading State & Streak Vault (#5) ---
+
+    public sealed record ReadingVaultSummary(
+        DateTime? LastBackupUtc,
+        int StreakDays,
+        int TotalPageTurns,
+        int BookProgressCount,
+        int DailyWeeksCount,
+        bool HasSummary
+    );
+
+    private static string VaultDir(string libraryRoot) => Path.Combine(libraryRoot, "vault");
+    private static string VaultMetaPath(string libraryRoot) => Path.Combine(VaultDir(libraryRoot), "vault_meta.json");
+
+    private static (int TotalTurns, int Streak, string TodayDate) ReadSummaryStats(string path)
+    {
+        if (!File.Exists(path)) return (0, 0, "");
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            JsonElement r = doc.RootElement;
+            int turns = r.TryGetProperty("totalPageTurns", out var pt) ? pt.GetInt32() : 0;
+            int streak = r.TryGetProperty("streakDays", out var sk) ? sk.GetInt32() : 0;
+            string today = r.TryGetProperty("todayDate", out var td) ? (td.GetString() ?? "") : "";
+            return (turns, streak, today);
+        }
+        catch
+        {
+            return (0, 0, "");
+        }
+    }
+
+    private static int ReadDailyTotalSeconds(string path)
+    {
+        if (!File.Exists(path)) return 0;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            if (!doc.RootElement.TryGetProperty("days", out var daysEl)) return 0;
+            int total = 0;
+            foreach (JsonProperty p in daysEl.EnumerateObject())
+            {
+                if (p.Value.TryGetProperty("activeSeconds", out var sec))
+                    total += sec.GetInt32();
+            }
+            return total;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    public bool BackupReadingVaultFromDevice(string deviceRoot, string libraryRoot, PiccoDeviceService device)
+    {
+        string userDir = device.FindUserDir(deviceRoot);
+        string srcSum = Path.Combine(userDir, "local", "summary.json");
+        string srcDaily = Path.Combine(userDir, "local", "daily");
+
+        string vDir = VaultDir(libraryRoot);
+        string vDaily = Path.Combine(vDir, "daily");
+        string dstSum = Path.Combine(vDir, "summary.json");
+        Directory.CreateDirectory(vDir);
+        Directory.CreateDirectory(vDaily);
+
+        bool backedUpAnything = false;
+
+        if (File.Exists(srcSum))
+        {
+            var devStats = ReadSummaryStats(srcSum);
+            var vaultStats = ReadSummaryStats(dstSum);
+            bool devHasActivity = devStats.TotalTurns > 0 || devStats.Streak > 0;
+            bool shouldOverwrite = !File.Exists(dstSum)
+                || (devHasActivity && (devStats.TotalTurns >= vaultStats.TotalTurns
+                                       || string.CompareOrdinal(devStats.TodayDate, vaultStats.TodayDate) > 0
+                                       || devStats.Streak > vaultStats.Streak));
+            if (shouldOverwrite)
+            {
+                File.Copy(srcSum, dstSum, overwrite: true);
+                backedUpAnything = true;
+            }
+        }
+
+        if (Directory.Exists(srcDaily))
+        {
+            foreach (string df in Directory.GetFiles(srcDaily, "*.json"))
+            {
+                string target = Path.Combine(vDaily, Path.GetFileName(df));
+                if (!File.Exists(target) || ReadDailyTotalSeconds(df) >= ReadDailyTotalSeconds(target))
+                {
+                    File.Copy(df, target, overwrite: true);
+                    backedUpAnything = true;
+                }
+            }
+        }
+
+        if (backedUpAnything || !File.Exists(VaultMetaPath(libraryRoot)))
+        {
+            try
+            {
+                var meta = new JsonObject { ["lastBackupUtc"] = DateTime.UtcNow.ToString("O") };
+                File.WriteAllText(VaultMetaPath(libraryRoot), meta.ToJsonString(new JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() }), Encoding.UTF8);
+            }
+            catch { }
+        }
+        return backedUpAnything;
+    }
+
+    public ReadingVaultSummary GetReadingVaultSummary(string libraryRoot)
+    {
+        string vDir = VaultDir(libraryRoot);
+        string sumPath = Path.Combine(vDir, "summary.json");
+        string dailyDir = Path.Combine(vDir, "daily");
+        string progDir = Path.Combine(libraryRoot, "progress");
+
+        DateTime? lastUtc = null;
+        string metaPath = VaultMetaPath(libraryRoot);
+        if (File.Exists(metaPath))
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(metaPath, Encoding.UTF8));
+                if (doc.RootElement.TryGetProperty("lastBackupUtc", out var lu) &&
+                    DateTime.TryParse(lu.GetString(), null, System.Globalization.DateTimeStyles.RoundtripKind, out DateTime parsed))
+                {
+                    lastUtc = parsed;
+                }
+            }
+            catch { }
+        }
+
+        var (turns, streak, _) = ReadSummaryStats(sumPath);
+        int dailyWeeks = Directory.Exists(dailyDir) ? Directory.GetFiles(dailyDir, "*.json").Length : 0;
+        int progCount = 0;
+        if (Directory.Exists(progDir))
+        {
+            foreach (string d in Directory.GetDirectories(progDir))
+                if (File.Exists(Path.Combine(d, "state.json"))) progCount++;
+        }
+
+        return new ReadingVaultSummary(lastUtc, streak, turns, progCount, dailyWeeks, File.Exists(sumPath));
+    }
+
+    public (bool RestoredSummary, int RestoredDailyFiles, int RestoredBooks) RestoreReadingVaultToDevice(string libraryRoot, string deviceRoot, PiccoDeviceService device)
+    {
+        string userDir = device.FindUserDir(deviceRoot);
+        string dstLocal = Path.Combine(userDir, "local");
+        string dstDaily = Path.Combine(dstLocal, "daily");
+        Directory.CreateDirectory(dstLocal);
+        Directory.CreateDirectory(dstDaily);
+
+        bool restoredSum = false;
+        string srcSum = Path.Combine(VaultDir(libraryRoot), "summary.json");
+        string dstSum = Path.Combine(dstLocal, "summary.json");
+        if (File.Exists(srcSum))
+        {
+            if (File.Exists(dstSum))
+            {
+                try { File.Copy(dstSum, dstSum + ".bak", overwrite: true); } catch { }
+            }
+            File.Copy(srcSum, dstSum, overwrite: true);
+            restoredSum = true;
+        }
+
+        int restoredDaily = 0;
+        string srcDaily = Path.Combine(VaultDir(libraryRoot), "daily");
+        if (Directory.Exists(srcDaily))
+        {
+            foreach (string df in Directory.GetFiles(srcDaily, "*.json"))
+            {
+                File.Copy(df, Path.Combine(dstDaily, Path.GetFileName(df)), overwrite: true);
+                restoredDaily++;
+            }
+        }
+
+        int restoredBooks = 0;
+        string booksDir = Path.Combine(deviceRoot, "books");
+        if (Directory.Exists(booksDir))
+        {
+            foreach (string bf in Directory.GetFiles(booksDir))
+            {
+                if (RestoreBookProgressToDevice(libraryRoot, deviceRoot, Path.GetFileName(bf), device, forceOverwrite: true))
+                    restoredBooks++;
+            }
+        }
+
+        return (restoredSum, restoredDaily, restoredBooks);
+    }
+
+    // --- Offline Device Settings Cache (#6) ---
+
+    public sealed class CachedDeviceSettingsData
+    {
+        public PiccoSettingsBundle? LastKnown { get; set; }
+        public PiccoSettingsBundle? Pending { get; set; }
+        public DateTime? PendingUpdatedUtc { get; set; }
+    }
+
+    private static string DeviceSettingsCachePath(string libraryRoot) => Path.Combine(libraryRoot, "device_settings_cache.json");
+
+    public CachedDeviceSettingsData LoadDeviceSettingsCache(string libraryRoot)
+    {
+        string path = DeviceSettingsCachePath(libraryRoot);
+        if (!File.Exists(path)) return new CachedDeviceSettingsData();
+        try
+        {
+            return JsonSerializer.Deserialize<CachedDeviceSettingsData>(File.ReadAllText(path, Encoding.UTF8), JsonPretty)
+                ?? new CachedDeviceSettingsData();
+        }
+        catch
+        {
+            return new CachedDeviceSettingsData();
+        }
+    }
+
+    public void SaveDeviceSettingsCache(string libraryRoot, CachedDeviceSettingsData data)
+    {
+        try
+        {
+            Directory.CreateDirectory(libraryRoot);
+            string path = DeviceSettingsCachePath(libraryRoot);
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(data, JsonPretty), Encoding.UTF8);
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch { }
+    }
+
+    public CachedDeviceSettingsData UpdateLastKnownDeviceSettings(string libraryRoot, PiccoSettingsBundle live)
+    {
+        CachedDeviceSettingsData data = LoadDeviceSettingsCache(libraryRoot);
+        data.LastKnown = live;
+        SaveDeviceSettingsCache(libraryRoot, data);
+        return data;
+    }
+
+    public CachedDeviceSettingsData QueuePendingDeviceSettings(string libraryRoot, PiccoSettingsBundle pending)
+    {
+        CachedDeviceSettingsData data = LoadDeviceSettingsCache(libraryRoot);
+        data.Pending = pending;
+        data.PendingUpdatedUtc = DateTime.UtcNow;
+        SaveDeviceSettingsCache(libraryRoot, data);
+        return data;
+    }
+
+    public CachedDeviceSettingsData ClearPendingDeviceSettings(string libraryRoot, PiccoSettingsBundle applied)
+    {
+        CachedDeviceSettingsData data = LoadDeviceSettingsCache(libraryRoot);
+        data.LastKnown = applied;
+        data.Pending = null;
+        data.PendingUpdatedUtc = null;
+        SaveDeviceSettingsCache(libraryRoot, data);
+        return data;
+    }
+
     public List<FinishedBookRecord> RemoveFinishedBook(string libraryRoot, string key)
     {
         var list = LoadFinishedBooks(libraryRoot)
@@ -1202,6 +1590,21 @@ public sealed class PocketLibraryService
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
                 }
+                if (raw.LastKnownDeviceBookStems is not null)
+                {
+                    cat.LastKnownDeviceBookStems = raw.LastKnownDeviceBookStems
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+                if (raw.PendingRemoveBookStems is not null)
+                {
+                    cat.PendingRemoveBookStems = raw.PendingRemoveBookStems
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+                cat.LastDeviceSyncUtc = raw.LastDeviceSyncUtc;
             }
         }
         catch
@@ -1361,6 +1764,61 @@ public sealed class PocketLibraryService
         if (toRemove.Count == 0) return;
         int removed = catalog.TransferQueueStems.RemoveAll(s => toRemove.Contains(s));
         if (removed > 0) SaveCatalog(libraryRoot, catalog);
+    }
+
+    public bool IsBookKnownOnDevice(LibraryCatalogData catalog, string filename)
+    {
+        string stem = SafeStem(filename);
+        return catalog.LastKnownDeviceBookStems.Any(s => string.Equals(s, stem, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public bool IsBookPendingRemoval(LibraryCatalogData catalog, string filename)
+    {
+        string stem = SafeStem(filename);
+        return catalog.PendingRemoveBookStems.Any(s => string.Equals(s, stem, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public bool SetBookPendingRemoval(string libraryRoot, LibraryCatalogData catalog, string filename, bool pending)
+    {
+        string stem = SafeStem(filename);
+        bool exists = catalog.PendingRemoveBookStems.Any(s => string.Equals(s, stem, StringComparison.OrdinalIgnoreCase));
+        if (pending && !exists)
+        {
+            catalog.PendingRemoveBookStems.Add(stem);
+            SaveCatalog(libraryRoot, catalog);
+            return true;
+        }
+        if (!pending && exists)
+        {
+            catalog.PendingRemoveBookStems.RemoveAll(s => string.Equals(s, stem, StringComparison.OrdinalIgnoreCase));
+            SaveCatalog(libraryRoot, catalog);
+            return true;
+        }
+        return false;
+    }
+
+    public void UpdateKnownDeviceBooks(string libraryRoot, LibraryCatalogData catalog, IEnumerable<string> deviceBookFilenames)
+    {
+        var nextStems = deviceBookFilenames
+            .Where(f => !string.IsNullOrWhiteSpace(f))
+            .Select(SafeStem)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var prevSet = new HashSet<string>(catalog.LastKnownDeviceBookStems, StringComparer.OrdinalIgnoreCase);
+        var nextSet = new HashSet<string>(nextStems, StringComparer.OrdinalIgnoreCase);
+        bool stemsChanged = !prevSet.SetEquals(nextSet);
+
+        int prunedQueue = catalog.TransferQueueStems.RemoveAll(s => nextSet.Contains(s));
+        int prunedPendingRem = catalog.PendingRemoveBookStems.RemoveAll(s => !nextSet.Contains(s));
+
+        if (stemsChanged || prunedQueue > 0 || prunedPendingRem > 0 || catalog.LastDeviceSyncUtc is null)
+        {
+            catalog.LastKnownDeviceBookStems = nextStems;
+            catalog.LastDeviceSyncUtc = DateTime.UtcNow;
+            SaveCatalog(libraryRoot, catalog);
+        }
     }
 
     // --- Non-Destructive Art Studio Sidecar Master Originals ---

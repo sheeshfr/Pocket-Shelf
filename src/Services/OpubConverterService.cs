@@ -162,6 +162,77 @@ public static class OpubConverterService
         }
     }
 
+    public static void UpdateOpubMetadata(string opubPath, string? title, string? author)
+    {
+        if (!File.Exists(opubPath))
+            throw new FileNotFoundException("OPUB file not found.", opubPath);
+
+        byte[] data = File.ReadAllBytes(opubPath);
+        if (!TryParseRootHeader(
+            data,
+            out int metaOff, out int metaLen,
+            out _, out _,
+            out _, out _,
+            out _, out _,
+            out _, out _,
+            out _, out _,
+            out _, out string rootErr))
+        {
+            throw new InvalidDataException(rootErr);
+        }
+
+        if (!TryReadVtable(data, out int rootOff, out int[] rf) || rf.Length < 5 || rf[4] == 0)
+            throw new InvalidDataException("Invalid root FlatBuffer header.");
+
+        Dictionary<string, string> meta = ParseMetadataKv(data.AsSpan(metaOff, metaLen));
+        if (!string.IsNullOrWhiteSpace(title))
+            meta["title"] = title.Trim();
+        if (author is not null)
+            meta["creator"] = string.IsNullOrWhiteSpace(author) ? "Unknown" : author.Trim();
+
+        byte[] newMeta = BuildMetadataFlatBuffer(meta.Select(kv => (kv.Key, kv.Value)).ToList());
+        string tmp = opubPath + ".meta.tmp";
+        try
+        {
+            if (newMeta.Length <= metaLen)
+            {
+                byte[] patched = (byte[])data.Clone();
+                newMeta.CopyTo(patched, metaOff);
+                if (newMeta.Length < metaLen)
+                    Array.Clear(patched, metaOff + newMeta.Length, metaLen - newMeta.Length);
+                BinaryPrimitives.WriteInt32LittleEndian(patched.AsSpan(rootOff + rf[4] + 4, 4), newMeta.Length);
+                File.WriteAllBytes(tmp, patched);
+            }
+            else
+            {
+                using var ms = new MemoryStream(data.Length + newMeta.Length + 16);
+                ms.Write(data, 0, data.Length);
+                Align8(ms);
+                int newMetaOff = (int)ms.Position;
+                ms.Write(newMeta, 0, newMeta.Length);
+                int newTotalSize = (int)ms.Length;
+
+                byte[] patched = ms.ToArray();
+                BinaryPrimitives.WriteInt32LittleEndian(patched.AsSpan(rootOff + rf[4], 4), newMetaOff);
+                BinaryPrimitives.WriteInt32LittleEndian(patched.AsSpan(rootOff + rf[4] + 4, 4), newMeta.Length);
+                if (rf[2] != 0)
+                    BinaryPrimitives.WriteInt32LittleEndian(patched.AsSpan(rootOff + rf[2], 4), newTotalSize);
+                File.WriteAllBytes(tmp, patched);
+            }
+
+            OpubValidationReport report = ValidateOpub(tmp);
+            if (!report.Valid)
+                throw new InvalidDataException($"Updated OPUB failed validation: {report.Summary}");
+
+            File.Move(tmp, opubPath, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+            throw;
+        }
+    }
+
     public static OpubValidationReport ValidateOpub(string opubPath)
     {
         OpubValidationReport Fail(string reason, int size = 0)

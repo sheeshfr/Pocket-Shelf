@@ -14,6 +14,9 @@ internal static class Program
         string? convertInput = null;
         string? convertOutput = null;
         string? reindexPath = null;
+        bool generateGames = false;
+        string? generateGamesLibDir = null;
+        string? previewDir = null;
         bool justify = false;
         bool stripToc = false;
         var filteredArgs = new List<string>();
@@ -32,6 +35,14 @@ internal static class Program
                     break;
                 case "--reindex-progress" when i + 1 < args.Length:
                     reindexPath = args[++i];
+                    break;
+                case "--generate-games":
+                    generateGames = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        generateGamesLibDir = args[++i];
+                    break;
+                case "--preview-dir" when i + 1 < args.Length:
+                    previewDir = args[++i];
                     break;
                 case "--justify":
                     justify = true;
@@ -77,6 +88,11 @@ internal static class Program
             return RunCliReindexProgress(reindexPath);
         }
 
+        if (generateGames)
+        {
+            return RunCliGenerateGames(generateGamesLibDir, previewDir);
+        }
+
         if (selfTest)
         {
             return RunSelfTests();
@@ -84,6 +100,32 @@ internal static class Program
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(filteredArgs.ToArray());
         return 0;
+    }
+
+    private static int RunCliGenerateGames(string? libDirArg, string? previewDir)
+    {
+        try
+        {
+            string libRoot = string.IsNullOrWhiteSpace(libDirArg)
+                ? PiccoAppSettings.ResolveLibraryPath(PiccoAppSettings.Load())
+                : Path.GetFullPath(libDirArg);
+            string? fullPrev = string.IsNullOrWhiteSpace(previewDir) ? null : Path.GetFullPath(previewDir);
+
+            var lib = new PocketLibraryService();
+            List<GeneratedGameBook> books = PiccoGamesService.GenerateAllStarterGames(libRoot, lib, fullPrev);
+            foreach (GeneratedGameBook gb in books)
+            {
+                Console.WriteLine($"OK: {gb.OutputPath}");
+                Console.WriteLine($"  Title={gb.Title} | Dewey={gb.DeweyCode} | Valid={gb.Validation.Valid} | CoverDecoded={gb.Validation.CoverDecoded}");
+                Console.WriteLine($"  Size={gb.Result.OutputBytes:N0} B | {gb.Result.ChapterCount} ch | {gb.Result.TocCount} toc | {gb.Result.ImageCount} res");
+            }
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"GENERATE GAMES FAILED: {ex}");
+            return 1;
+        }
     }
 
     private static int RunCliReindexProgress(string opubPath)
@@ -236,7 +278,8 @@ internal static class Program
                 var afterBoth = dev.GetSettings(tmp);
                 if (afterBoth.SleepScreenCoverMode != 1) throw new Exception("Sleep mode not updated");
                 if (afterBoth.SleepWallpaperPath != $"/images/{wpOut}") throw new Exception("Menu sleep path not updated");
-                if (afterBoth.ReaderSleepWallpaperPath != $"/images/{wpOut}") throw new Exception("Reader sleep path not updated");
+                if (afterBoth.PowerOffWallpaperPath != $"/images/{wpOut}") throw new Exception("Power-off sleep path not updated");
+                if (afterBoth.ReaderSleepWallpaperPath != "") throw new Exception("Reader sleep path should remain blank for Book Cover mode");
 
                 string wpMenu = dev.SaveWallpaperOpg(tmp, "menu_wp", styled, setAsSleep: false);
                 string wpBook = dev.SaveWallpaperOpg(tmp, "book_wp", styled, setAsSleep: false);
@@ -428,15 +471,48 @@ internal static class Program
                     if (nfSug.Category != "Nonfiction" || nfSug.Genres.Count == 0 || DeweyDecimalCatalog.GetClassCode(nfSug.DeweyCode) != "100")
                         throw new Exception($"Unexpected nonfiction suggestion: {nfSug}");
                     if (DeweyDecimalCatalog.NormalizeDeweyCode("823.80") != "823.8" ||
+                        DeweyDecimalCatalog.NormalizeDeweyCode("823/.8") != "823.8" ||
                         DeweyDecimalCatalog.GetClassCode("823.8") != "800" ||
                         DeweyDecimalCatalog.GetClassCode("128") != "100" ||
-                        DeweyDecimalCatalog.GetClassCode("005.13") != "000")
-                        throw new Exception("DeweyDecimalCatalog normalization/class lookup failed");
+                        DeweyDecimalCatalog.GetClassCode("005.13") != "000" ||
+                        DeweyDecimalCatalog.InferCategoryFromDewey("823.8") != "Fiction" ||
+                        DeweyDecimalCatalog.InferCategoryFromDewey("128") != "Nonfiction")
+                        throw new Exception("DeweyDecimalCatalog normalization/class/category lookup failed");
+                    var sciFiSug = PiccoFormatsService.ClassifySubjects(new[] { "Fiction / Science Fiction / Space Opera" });
+                    if (sciFiSug.Category != "Fiction" || sciFiSug.DeweyCode != "800")
+                        throw new Exception($"Compound science fiction misclassified: {sciFiSug}");
+                    var histFicSug = PiccoFormatsService.ClassifySubjects(new[] { "Historical fiction", "England", "19th century" });
+                    if (histFicSug.Category != "Fiction" || histFicSug.Genres.Any(g => g.Contains("England", StringComparison.OrdinalIgnoreCase) || g.Contains("Century", StringComparison.OrdinalIgnoreCase)))
+                        throw new Exception($"Historical fiction / noisy genre filter failed: {histFicSug}");
+                    string falsePos = PiccoFormatsService.InferDeweyCode(new[] { "Earth", "Heart", "Forward", "Flaw", "Aftermath" }, null, "", "The Earth Moves Forward");
+                    if (falsePos != "")
+                        throw new Exception($"Word-boundary Dewey false positive: {falsePos}");
+                    if (PiccoFormatsService.PickBestDdc(new[] { "028", "823.8", "823/.8", "100" }) != "823.8")
+                        throw new Exception("PickBestDdc failed modal class selection");
+                    var (cleanedT, shortT) = PiccoFormatsService.CleanSearchTitle("BW Awake_ The Practice of Critical Thinking (2nd Edition) - John Doe", "John Doe");
+                    if (cleanedT.Contains('_') || cleanedT.StartsWith("BW ") || cleanedT.Contains("2nd Edition") || cleanedT.Contains("John Doe") || shortT.Length == 0)
+                        throw new Exception($"CleanSearchTitle failed: ({cleanedT}, {shortT})");
+                    if (PiccoFormatsService.ExtractIsbn(new[] { "urn:uuid:11111111-2222-3333-4444-555555555555", "urn:isbn:978-0-14-143960-0" }) != "9780141439600")
+                        throw new Exception("ExtractIsbn failed");
                     libSvc.SetBookDewey(finLib, reloadedCat, "Dracula.opub", "823.8");
                     var deweyReloaded = libSvc.LoadCatalog(finLib);
                     if (libSvc.GetBookMeta(deweyReloaded, "Dracula.opub").DeweyCode != "823.8" ||
                         libSvc.GetBookDeweyClass(deweyReloaded, "Dracula.opub") != "800")
                         throw new Exception("Catalog DeweyCode round-trip failed");
+
+                    // Smart device cache round-trip & auto-pruning tests
+                    libSvc.SetBookQueued(finLib, deweyReloaded, "Dracula.opub", true);
+                    libSvc.UpdateKnownDeviceBooks(finLib, deweyReloaded, new[] { "Dracula.opub" });
+                    var cacheCat = libSvc.LoadCatalog(finLib);
+                    if (!libSvc.IsBookKnownOnDevice(cacheCat, "Dracula.opub") || libSvc.IsBookQueued(cacheCat, "Dracula.opub") || cacheCat.LastDeviceSyncUtc is null)
+                        throw new Exception("Smart device cache failed to record device book or prune queued stem");
+                    libSvc.SetBookPendingRemoval(finLib, cacheCat, "Dracula.opub", true);
+                    if (!libSvc.IsBookPendingRemoval(libSvc.LoadCatalog(finLib), "Dracula.opub"))
+                        throw new Exception("Pending removal flag failed round-trip");
+                    libSvc.UpdateKnownDeviceBooks(finLib, libSvc.LoadCatalog(finLib), Array.Empty<string>());
+                    var afterRemCat = libSvc.LoadCatalog(finLib);
+                    if (libSvc.IsBookKnownOnDevice(afterRemCat, "Dracula.opub") || libSvc.IsBookPendingRemoval(afterRemCat, "Dracula.opub"))
+                        throw new Exception("Smart device cache failed to clear removed book / pending removal flag");
 
                     Console.WriteLine("  PASS mock Library <-> Device sync, progress backup/restore, catalog & capture archive");
                 }
@@ -472,11 +548,19 @@ internal static class Program
                     OpubMetaResult? om = OpubConverterService.ReadOpubMeta(res.OutputPath);
                     if (om is null || string.IsNullOrWhiteSpace(om.Title))
                         throw new Exception($"Missing .opub metadata for {Path.GetFileName(srcEpubPath)}");
+                    EpubMetaResult emCheck = PiccoFormatsService.ReadEpubMeta(srcEpubPath);
+                    if (emCheck.Isbn != "9780141439600" || !(emCheck.Subjects?.Contains("Science fiction", StringComparer.OrdinalIgnoreCase) ?? false))
+                        throw new Exception($"EPUB ISBN/subject extraction failed: isbn='{emCheck.Isbn}', subjects={string.Join(",", emCheck.Subjects ?? new List<string>())}");
                     Console.WriteLine($"  PASS convert {Path.GetFileName(srcEpubPath)} -> {res.OutputBytes:N0} B ({rep.ChapterCount} ch, {rep.ParagraphCount} paras)");
                     var (_, reindexedCount) = OpubConverterService.RebuildOpubProgressSlots(res.OutputPath);
                     OpubValidationReport reRep = OpubConverterService.ValidateOpub(res.OutputPath);
                     if (!reRep.Valid || reindexedCount < 1)
                         throw new Exception($"Re-indexed .opub validation failed for {Path.GetFileName(srcEpubPath)}: {reRep.Summary}");
+                    OpubConverterService.UpdateOpubMetadata(res.OutputPath, "Edited Self Test Title", "Custom Author");
+                    OpubValidationReport metaRep = OpubConverterService.ValidateOpub(res.OutputPath);
+                    OpubMetaResult? metaAfter = OpubConverterService.ReadOpubMeta(res.OutputPath);
+                    if (!metaRep.Valid || metaAfter is null || metaAfter.Title != "Edited Self Test Title" || metaAfter.Author != "Custom Author")
+                        throw new Exception($"Updated .opub metadata check failed: {metaRep.Summary}, title={metaAfter?.Title}, author={metaAfter?.Author}");
                 }
 
                 // Deterministic OCR-scan test: 14 tiny front-matter paragraphs + 140 long body paragraphs
@@ -711,6 +795,8 @@ internal static class Program
                 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
                   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
                     <dc:identifier id="uid">urn:uuid:11111111-2222-3333-4444-555555555555</dc:identifier>
+                    <dc:identifier>urn:isbn:978-0-14-143960-0</dc:identifier>
+                    <dc:subject>Fiction / Science fiction</dc:subject>
                     <dc:title>Self Test Book</dc:title>
                     <dc:creator>Pocket Shelf</dc:creator>
                     <dc:language>en</dc:language>

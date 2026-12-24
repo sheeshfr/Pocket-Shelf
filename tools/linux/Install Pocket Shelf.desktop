@@ -1,8 +1,8 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Install Pocket Shelf
-Comment=Add Pocket Shelf to your desktop menu and launch it
+Name=Install Pocket Stacks
+Comment=Add Pocket Stacks to your desktop menu and launch it
 Exec=bash -c "DIR=\\"\\$(dirname \\"\\$1\\")\\"; chmod +x \\"\\$DIR/install.sh\\" \\"\\$DIR/launch_pocketshelf.sh\\" \\"\\$DIR/PocketShelf\\" 2>/dev/null || true; exec \\"\\$DIR/install.sh\\" --launch" _ %k
 Icon=applications-office
 Terminal=false
